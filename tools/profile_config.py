@@ -253,6 +253,8 @@ def _normalize_payload(raw_payload, idx, profile_id, app_name, deps_dir, base_di
     default_repo = str(raw_payload.get("repo") or "").strip()
     default_tag = str(raw_payload.get("tag") or "").strip()
     default_asset = str(raw_payload.get("asset") or process_name).strip()
+    default_archive_member = str(raw_payload.get("archive_member") or "").strip()
+    default_asset_sha256 = str(raw_payload.get("asset_sha256") or "").strip().lower()
     default_sha256 = str(raw_payload.get("sha256") or "").strip().lower()
 
     payload_repo = str((env.get("PAYLOAD_REPO") if is_primary else None) or default_repo).strip()
@@ -264,6 +266,7 @@ def _normalize_payload(raw_payload, idx, profile_id, app_name, deps_dir, base_di
         payload_tag = default_tag
 
     payload_asset = str((env.get("PAYLOAD_ASSET") if is_primary else None) or default_asset).strip()
+    archive_member = default_archive_member
 
     explicit_sha = None
     if is_primary and "PAYLOAD_SHA256" in env:
@@ -271,25 +274,37 @@ def _normalize_payload(raw_payload, idx, profile_id, app_name, deps_dir, base_di
     elif is_primary and profile_id == "kstuff-ng" and "KSTUFF_SHA256" in env:
         explicit_sha = env["KSTUFF_SHA256"].strip().lower()
 
+    source_overridden = (
+        not payload_path
+        and (payload_repo != default_repo or payload_tag != default_tag or payload_asset != default_asset)
+    )
     if explicit_sha is not None:
         payload_sha256 = explicit_sha
-    elif local_override:
-        payload_sha256 = ""
-    elif not payload_path and (payload_repo != default_repo or payload_tag != default_tag or payload_asset != default_asset):
+    elif local_override or source_overridden:
         payload_sha256 = ""
     else:
         payload_sha256 = default_sha256
 
+    if local_override or source_overridden:
+        payload_asset_sha256 = ""
+    else:
+        payload_asset_sha256 = default_asset_sha256
+
     if payload_sha256 and not RE_SHA256.match(payload_sha256):
         raise ProfileError(f"Invalid {label} sha256 {payload_sha256!r}; expected 64 hex characters")
+    if payload_asset_sha256 and not RE_SHA256.match(payload_asset_sha256):
+        raise ProfileError(f"Invalid {label} asset_sha256 {payload_asset_sha256!r}; expected 64 hex characters")
 
     if payload_path:
+        if archive_member:
+            raise ProfileError(f"Profile {profile_id!r} {label}.archive_member is only supported for GitHub .zip assets")
         resolved_local = _resolve_repo_path(payload_path, base_dir)
         payload_source = "local"
         payload_dest = resolved_local
         payload_repo = ""
         payload_tag = ""
         payload_asset = os.path.basename(resolved_local)
+        payload_asset_sha256 = ""
     else:
         if not payload_repo or not payload_tag:
             raise ProfileError(
@@ -301,8 +316,22 @@ def _normalize_payload(raw_payload, idx, profile_id, app_name, deps_dir, base_di
             raise ProfileError(f"Invalid {label}.tag {payload_tag!r}")
         if not payload_asset or "/" in payload_asset or "\\" in payload_asset or payload_asset in (".", ".."):
             raise ProfileError(f"Invalid {label}.asset {payload_asset!r}")
+        if archive_member:
+            if not payload_asset.lower().endswith(".zip"):
+                raise ProfileError(
+                    f"Profile {profile_id!r} {label}.archive_member requires a .zip asset (got {payload_asset!r})"
+                )
+            parts = archive_member.split("/")
+            if (
+                RE_CONTROL.search(archive_member)
+                or "\\" in archive_member
+                or archive_member.startswith("/")
+                or archive_member.endswith("/")
+                or any(part in ("", ".", "..") for part in parts)
+            ):
+                raise ProfileError(f"Invalid {label}.archive_member {archive_member!r}")
         payload_source = "github"
-        dest_name = payload_asset
+        dest_name = os.path.basename(archive_member) if archive_member else payload_asset
         candidate_dest = os.path.join(deps_dir, dest_name)
         if candidate_dest in used_dests:
             candidate_dest = os.path.join(deps_dir, f"{idx}_{dest_name}")
@@ -321,6 +350,8 @@ def _normalize_payload(raw_payload, idx, profile_id, app_name, deps_dir, base_di
         "repo": payload_repo,
         "tag": payload_tag,
         "asset": payload_asset,
+        "archive_member": archive_member,
+        "asset_sha256": payload_asset_sha256,
         "sha256": payload_sha256,
         "dest": payload_dest,
     }
@@ -619,6 +650,10 @@ def validate_all_profiles(profiles_dir=PROFILES_DIR):
             if item["source"] == "github" and not item["sha256"]:
                 raise ProfileError(
                     f"Checked-in GitHub profile {pid!r} payload[{idx}] ({item['name']}) must pin sha256"
+                )
+            if item["source"] == "github" and item["archive_member"] and not item["asset_sha256"]:
+                raise ProfileError(
+                    f"Checked-in GitHub archive profile {pid!r} payload[{idx}] ({item['name']}) must pin asset_sha256"
                 )
 
         by_id[pid] = p

@@ -33,8 +33,8 @@ All three variants share the exact same PS5 identity (`WKKS00001`, AppCache port
 | Variant (`PROFILE=`) | Release ELF | Homescreen Label | Sequential Payloads |
 |---|---|---|---|
 | `kstuff-ng` *(default)* | `nano-jb-kstuff-ng_vN.elf` | **kstuff-ng** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` |
-| `kstuff-shadowmount` | `nano-jb-kstuff-shadowmount_vN.elf` | **kstuff-ng + SM+** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta12` |
-| `kstuff-shadowmount-nanodns` | `nano-jb-kstuff-shadowmount-nanodns_vN.elf` | **kstuff-ng + SM+ + DNS** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta12` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` |
+| `kstuff-shadowmount` | `nano-jb-kstuff-shadowmount_vN.elf` | **kstuff-ng + SM+** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` |
+| `kstuff-shadowmount-nanodns` | `nano-jb-kstuff-shadowmount-nanodns_vN.elf` | **kstuff-ng + SM+ + DNS** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` |
 
 > Looking for additional Media-tab utility shortcuts (FTP, SMB, Web Server, PS5 Linux, PSWloader, etc.) or the on-console online Manager? See [victorgmbraga/ps5-nano-loader](https://github.com/victorgmbraga/ps5-nano-loader).
 > Looking for Payload Manager, `autoload.txt`, or a first install without an existing jailbreak? See [itsPLK/ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader).

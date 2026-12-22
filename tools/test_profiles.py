@@ -67,8 +67,13 @@ def main():
     require(len(ks_sm["payloads"]) == 2, f"expected 2 payloads, got {len(ks_sm['payloads'])}")
     require(ks_sm["payloads"][0]["process_name"] == "kstuff.elf" and ks_sm["payloads"][0]["delay_after_ms"] == 1500,
             "unexpected kstuff-ng step in kstuff-shadowmount")
-    require(ks_sm["payloads"][1]["repo"] == "drakmor/ShadowMountPlus" and ks_sm["payloads"][1]["asset"] == "shadowmountplus.elf",
-            "unexpected ShadowMountPlus step in kstuff-shadowmount")
+    require(
+        ks_sm["payloads"][1]["repo"] == "drakmor/ShadowMountPlus"
+        and ks_sm["payloads"][1]["asset"] == "ShadowMountPlus_1.7beta13.zip"
+        and ks_sm["payloads"][1]["archive_member"] == "shadowmountplus.elf"
+        and os.path.basename(ks_sm["payloads"][1]["dest"]) == "shadowmountplus.elf",
+        "unexpected ShadowMountPlus step in kstuff-shadowmount",
+    )
 
     ks_sm_dns = profile_config.load_profile("kstuff-shadowmount-nanodns", env={})
     require(ks_sm_dns["variant_of"] == "kstuff-ng", "kstuff-shadowmount-nanodns must be a variant of kstuff-ng")
@@ -371,6 +376,47 @@ def main():
             lambda: profile_config.load_profile(write_variant("bad_sort.json", lambda d: d.update(sort_priority=1000)), env={}),
             "out-of-range sort_priority",
         )
+        expect_profile_error(
+            lambda: profile_config.load_profile(
+                write_variant(
+                    "bad_zip_member_ext.json",
+                    lambda d: d.update(
+                        payload={
+                            "name": "zip-bad",
+                            "process_name": "zip.elf",
+                            "repo": "example/zip-bad",
+                            "tag": "v1",
+                            "asset": "payload.elf",
+                            "archive_member": "payload.elf",
+                            "sha256": "a" * 64,
+                        }
+                    ),
+                ),
+                env={},
+            ),
+            "archive_member on non-zip asset",
+        )
+        expect_profile_error(
+            lambda: profile_config.load_profile(
+                write_variant(
+                    "bad_zip_member_traversal.json",
+                    lambda d: d.update(
+                        payload={
+                            "name": "zip-trav",
+                            "process_name": "zip.elf",
+                            "repo": "example/zip-trav",
+                            "tag": "v1",
+                            "asset": "payload.zip",
+                            "archive_member": "../evil.elf",
+                            "asset_sha256": "b" * 64,
+                            "sha256": "a" * 64,
+                        }
+                    ),
+                ),
+                env={},
+            ),
+            "path traversal archive_member",
+        )
 
         # Collision checks in validate_all_profiles
         col_dir = os.path.join(tmp, "collisions")
@@ -520,16 +566,17 @@ def main():
         )
 
         # Multi-payload combo update report labels entries as "<profile>/<payload>"
+        # and compares .zip asset digests against asset_sha256.
         mock_sm_rel = [
             {
                 "tag_name": ks_sm["payloads"][1]["tag"],
                 "draft": False,
                 "html_url": "https://example.invalid/sm",
-                "published_at": "2026-11-08T00:00:00Z",
+                "published_at": "2026-12-22T00:00:00Z",
                 "assets": [
                     {
                         "name": ks_sm["payloads"][1]["asset"],
-                        "digest": "sha256:" + ks_sm["payloads"][1]["sha256"],
+                        "digest": "sha256:" + ks_sm["payloads"][1]["asset_sha256"],
                     }
                 ],
             }
@@ -538,6 +585,40 @@ def main():
         require(
             res_sm["profile"] == "kstuff-shadowmount/ShadowMountPlus" and res_sm["status"] == "up-to-date",
             f"unexpected combo update check result: {res_sm}",
+        )
+
+        mock_sm_next_zip = [
+            {
+                "tag_name": "1.7beta14",
+                "draft": False,
+                "html_url": "https://example.invalid/sm-14",
+                "published_at": "2026-12-31T00:00:00Z",
+                "assets": [
+                    {"name": "ShadowMountPlus_1.7beta14.zip", "digest": "sha256:" + "e" * 64}
+                ],
+            }
+        ]
+        res_sm_zip = check_updates.compare_profile_release(ks_sm, mock_sm_next_zip, payload=ks_sm["payloads"][1])
+        require(
+            res_sm_zip["update_available"] is True and res_sm_zip["latest_asset"] == "ShadowMountPlus_1.7beta14.zip",
+            f"zip-to-zip update detection failed: {res_sm_zip}",
+        )
+
+        mock_sm_bare_elf = [
+            {
+                "tag_name": "1.7beta15",
+                "draft": False,
+                "html_url": "https://example.invalid/sm-15",
+                "published_at": "2026-12-31T00:00:00Z",
+                "assets": [
+                    {"name": "shadowmountplus.elf", "digest": "sha256:" + "f" * 64}
+                ],
+            }
+        ]
+        res_sm_elf = check_updates.compare_profile_release(ks_sm, mock_sm_bare_elf, payload=ks_sm["payloads"][1])
+        require(
+            res_sm_elf["update_available"] is True and res_sm_elf["latest_asset"] == "shadowmountplus.elf",
+            f"zip-to-elf update detection failed: {res_sm_elf}",
         )
 
         # Independent sequential versioning (v1, v2, v3, ... ignoring upstream semver tags)

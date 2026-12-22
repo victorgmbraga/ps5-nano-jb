@@ -7,8 +7,8 @@ All notable changes to this project will be documented in this file.
 ### Added
 * Initial release of **PS5 Nano JB** (`ps5-nano-jb`), derived from [ps5-nano-loader](https://github.com/victorgmbraga/ps5-nano-loader) (fork of [itsPLK/ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader)), focused exclusively on the offline **kstuff-ng** homescreen jailbreak shortcut (`WKKS00001`, AppCache port `18182`, Games tab 1st slot, RAM-only auto-hide):
   - `kstuff-ng` (`nano-jb-kstuff-ng_vN.elf`) — standalone [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05`
-  - `kstuff-shadowmount` (`nano-jb-kstuff-shadowmount_vN.elf`) — `kstuff-ng` `v1.05` + [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta12`
-  - `kstuff-shadowmount-nanodns` (`nano-jb-kstuff-shadowmount-nanodns_vN.elf`) — `kstuff-ng` `v1.05` + `ShadowMountPlus` `1.7beta12` + [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4`
+  - `kstuff-shadowmount` (`nano-jb-kstuff-shadowmount_vN.elf`) — `kstuff-ng` `v1.05` + [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` (with verified `.zip` archive extraction support)
+  - `kstuff-shadowmount-nanodns` (`nano-jb-kstuff-shadowmount-nanodns_vN.elf`) — `kstuff-ng` `v1.05` + `ShadowMountPlus` `1.7beta13` + [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4`
 * Silent blank-screen Wobkot/Relapse execution (FW **3.00–13.60**, fully offline via [ps5-webkit-remote-loader](https://github.com/itsPLK/ps5-webkit-remote-loader) `v0.3.2` and [Wobkot](https://github.com/ufm42/wobkot) `728f988`).
 * Two-stage `SceRedisServer` bootstrapper (`launcher/bootstrap.c`) and disposable `wkal-runner.elf` (`launcher/runner.c` + `launcher/runner_plan.c`) with raw-DEFLATE payload compression, per-step deduplication, early-exit retry on `kstuff.elf`, `SceShellCore` RAM guard (`launcher/shellcore_guard.c`), automatic browser close back to Home (`src/browser_close.c`), and RAM-only `SceShellUI` auto-hide (`launcher/shellui_hide.c`).
 * Games-tab first-slot placement (`src/home_placement.c`) using a pinned Public Domain SQLite amalgamation (`3.46.1`).

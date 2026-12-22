@@ -57,16 +57,21 @@ def _versioned_asset_pattern(expected_asset):
     return re.compile(rf"^{prefix}{v_opt}\d+(?:\.\d+)*(?:[-._A-Za-z0-9]*)?{ext}$")
 
 
-def select_release_asset(releases, expected_asset):
+def select_release_asset(releases, expected_asset, archive_member=""):
     """Pick the newest non-draft release containing the expected asset.
 
     Matching order per release:
       1. Exact asset filename match.
-      2. Version-stamped stem match (handles multi-ELF releases like
-         web-file-mgr-vX.Y.elf alongside helper ELFs).
-      3. Single .elf asset fallback when only one ELF is published.
+      2. Exact archive_member basename match (handles releases switching between
+         a .zip bundle and a bare .elf).
+      3. Version-stamped stem match (handles multi-asset releases like
+         web-file-mgr-vX.Y.elf or ShadowMountPlus_1.7beta13.zip).
+      4. Single matching-extension asset fallback (.elf or .zip).
     """
     version_re = _versioned_asset_pattern(expected_asset)
+    expected_ext = os.path.splitext(expected_asset)[1].lower()
+    member_base = os.path.basename(archive_member) if archive_member else ""
+
     for rel in releases:
         if rel.get("draft"):
             continue
@@ -74,15 +79,26 @@ def select_release_asset(releases, expected_asset):
         for asset in assets:
             if asset.get("name") == expected_asset:
                 return rel, asset
+        if member_base:
+            for asset in assets:
+                if asset.get("name") == member_base:
+                    return rel, asset
         if version_re is not None:
             stem_matches = [
                 a for a in assets if version_re.match(str(a.get("name") or ""))
             ]
             if len(stem_matches) == 1:
                 return rel, stem_matches[0]
-        elf_assets = [a for a in assets if str(a.get("name") or "").lower().endswith(".elf")]
-        if expected_asset.lower().endswith(".elf") and len(elf_assets) == 1:
-            return rel, elf_assets[0]
+        if expected_ext in (".elf", ".zip"):
+            ext_assets = [
+                a for a in assets if str(a.get("name") or "").lower().endswith(expected_ext)
+            ]
+            if len(ext_assets) == 1:
+                return rel, ext_assets[0]
+        if archive_member:
+            elf_assets = [a for a in assets if str(a.get("name") or "").lower().endswith(".elf")]
+            if len(elf_assets) == 1:
+                return rel, elf_assets[0]
     return None, None
 
 
@@ -93,7 +109,8 @@ def compare_profile_release(profile, releases, payload=None):
         if len(profile.get("payloads") or []) > 1
         else profile["id"]
     )
-    rel, asset = select_release_asset(releases, payload["asset"])
+    archive_member = str(payload.get("archive_member") or "")
+    rel, asset = select_release_asset(releases, payload["asset"], archive_member=archive_member)
     if not rel or not asset:
         return {
             "profile": label,
@@ -117,8 +134,13 @@ def compare_profile_release(profile, releases, payload=None):
     latest_sha256 = _extract_sha256(asset)
     same_tag = latest_tag == payload["tag"]
     same_asset = latest_asset == payload["asset"]
-    if latest_sha256:
-        update_available = latest_sha256 != payload["sha256"].lower()
+    if archive_member and latest_asset.lower().endswith(".zip"):
+        expected_sha256 = str(payload.get("asset_sha256") or "").lower()
+    else:
+        expected_sha256 = str(payload.get("sha256") or "").lower()
+
+    if latest_sha256 and expected_sha256:
+        update_available = latest_sha256 != expected_sha256
     else:
         update_available = not (same_tag and same_asset)
 
