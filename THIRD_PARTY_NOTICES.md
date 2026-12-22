@@ -1,0 +1,37 @@
+# Third-Party Licenses & Notices
+
+This repository (`ps5-nano-jb`) is licensed under the **GNU General Public License v3.0** (`GPL-3.0`); see [LICENSE](LICENSE).
+
+Build profiles under `profiles/*.json` download pinned, unmodified upstream ELF payloads at build time and bundle them as standalone executables inside the generated installer ELFs (each spawned in its own separate process via `elfldr_spawn()`). Below are the licenses, copyright notices, and corresponding source locations for all third-party components used by this project.
+
+## Submodules, Libraries & Runtime Components
+
+| Component | Upstream Repository | License | Notes |
+|---|---|---|---|
+| **ps5-nano-loader** (parent derivative) | [victorgmbraga/ps5-nano-loader](https://github.com/victorgmbraga/ps5-nano-loader) | `GPL-3.0` | Parent multi-profile repository |
+| **ps5-webkit-autoloader** (upstream base) | [itsPLK/ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader) | `GPL-3.0` | Original base installer & repository |
+| **ps5-webkit-remote-loader** | [itsPLK/ps5-webkit-remote-loader](https://github.com/itsPLK/ps5-webkit-remote-loader) | `MIT` | `Copyright (c) 2026 itsPLK` |
+| **Wobkot** (vendored in remote-loader) | [ufm42/wobkot](https://github.com/ufm42/wobkot) | `MIT` | `Copyright (c) 2026 ufm42` |
+| **ps5-elfldr** | [ps5-payload-dev/elfldr](https://github.com/ps5-payload-dev/elfldr) | `GPL-3.0` | `Copyright (C) 2024 John Törnblom` |
+| **ps5-payload-sdk** | [ps5-payload-dev/sdk](https://github.com/ps5-payload-dev/sdk) | `GPL-3.0` | Toolchain, CRT & libraries (including GNU `libmicrohttpd`, `LGPL-2.1-or-later`) |
+| **Relapse-RDR2-Fix** (reference) | [skimasklover/Relapse-RDR2-Fix](https://github.com/skimasklover/Relapse-RDR2-Fix) | `GPL-3.0-or-later` | Independent diagnosis of the `SceShellCore` `SERVICE_ID_ADDCONT_ADD_*` whitespace exception referenced by `launcher/shellcore_guard.c` |
+| **ps5-syslang** (reference) | [owendswang/ps5-syslang](https://github.com/owendswang/ps5-syslang) | `GPL-3.0-or-later` | Preserved-context `xsave64`/`xrstor64` thread bootstrap pattern referenced by `launcher/shellui_hide_boot.S` |
+| **SQLite** (amalgamation `3.46.1`, downloaded on demand) | [sqlite.org](https://www.sqlite.org/) | `Public Domain` | Embedded SQLite engine linked into installers whose profile enables `display_location` or `sort_priority` (`src/home_placement.c`) |
+
+## Embedded Profile Payloads (Downloaded at Build Time)
+
+### `kstuff-ng` (`profiles/kstuff-ng.json`, also bundled in `kstuff-shadowmount` and `kstuff-shadowmount-nanodns`)
+- **Upstream & Corresponding Source:** [EchoStretch/kstuff-ng](https://github.com/EchoStretch/kstuff-ng) (pinned tag in `profiles/kstuff-ng*.json`)
+- **License:** `GPL-3.0`
+
+### `ShadowMountPlus` (`profiles/kstuff-shadowmount.json`, `profiles/kstuff-shadowmount-nanodns.json`)
+- **Upstream & Corresponding Source:** [drakmor/ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) (pinned tag in `profiles/kstuff-shadowmount*.json`)
+- **License:** `GPL-3.0`
+
+### `nanoDNS` (`profiles/kstuff-shadowmount-nanodns.json`)
+- **Upstream & Corresponding Source:** [drakmor/nanoDNS](https://github.com/drakmor/nanoDNS) (pinned tag in `profiles/kstuff-shadowmount-nanodns.json`)
+- **License:** `GPL-3.0`
+
+## Trademarks
+
+- **PlayStation** and **PS5** are registered trademarks of Sony Interactive Entertainment Inc. The SVG icon under `assets/` is original artwork created for this project.

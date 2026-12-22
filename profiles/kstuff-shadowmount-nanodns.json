@@ -1,0 +1,49 @@
+{
+  "id": "kstuff-shadowmount-nanodns",
+  "variant_of": "kstuff-ng",
+  "app_name": "kstuff-ng + SM+ + DNS",
+  "title_id": "WKKS00001",
+  "port": 18182,
+  "thread_name": "wkks.elf",
+  "elf_prefix": "nano-jb-kstuff-shadowmount-nanodns",
+  "icon": "assets/kstuff-ng-icon.svg",
+  "display_location": 138,
+  "sort_priority": 50,
+  "hide_after_launch": true,
+  "payloads": [
+    {
+      "name": "kstuff-ng",
+      "process_name": "kstuff.elf",
+      "repo": "EchoStretch/kstuff-ng",
+      "tag": "v1.05",
+      "asset": "kstuff.elf",
+      "sha256": "9eaf97eb17fe570ae8d30d553ff4b980252304ee06826070a5c565245e20bdcf",
+      "deduplicate": true,
+      "retry_on_early_exit": true,
+      "verify_ms": 1500,
+      "delay_after_ms": 1500,
+      "required": true
+    },
+    {
+      "name": "ShadowMountPlus",
+      "process_name": "shadowmountplus.elf",
+      "repo": "drakmor/ShadowMountPlus",
+      "tag": "1.7beta12",
+      "asset": "shadowmountplus.elf",
+      "sha256": "8755172ec9bef1bff5453ea75606e0caf7c41b5963f94f5a1087e7e8c6d9b1bd",
+      "deduplicate": true,
+      "delay_after_ms": 500,
+      "required": true
+    },
+    {
+      "name": "nanoDNS",
+      "process_name": "nanodns.elf",
+      "repo": "drakmor/nanoDNS",
+      "tag": "0.4",
+      "asset": "nanodns.elf",
+      "sha256": "fea649cea7546eab716b571226fb3f7038f60087cf1fca24c33aa843c4761ab1",
+      "deduplicate": true,
+      "required": true
+    }
+  ]
+}

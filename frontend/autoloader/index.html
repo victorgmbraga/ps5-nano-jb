@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <title>[[APP_NAME_PLACEHOLDER]] v[[VERSION_PLACEHOLDER]] (built [[BUILD_TIME_PLACEHOLDER]])</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <script src="./src/wobkot_bootstrap.js"></script>
+  <script src="./vendor/wobkot/src/misc.js"></script>
+  <script src="./vendor/wobkot/src/ps5/impl.js"></script>
+  <script src="./vendor/wobkot/src/userland.js"></script>
+  <script src="./src/wobkot_adapter.js"></script>
+  <script>
+    window.WKAL_PAGE = {
+      appName: [[APP_NAME_JSON]],
+      payloadName: [[PAYLOAD_NAME_JSON]],
+      version: "[[VERSION_PLACEHOLDER]]",
+      buildTime: "[[BUILD_TIME_PLACEHOLDER]]"
+    };
+    window.LOADER_CONFIG = {
+      KEXP_BIN: "shared/[[KEXP_FILENAME]]",
+      ELFLDR_ELF: "shared/[[ELFLDR_FILENAME]]"
+    };
+  </script>
+  <script type="module" src="./src/utils/int64.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

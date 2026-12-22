@@ -1,0 +1,62 @@
+name: Check Payload Updates
+
+on:
+  schedule:
+    # Mondays at 12:00 UTC
+    - cron: '0 12 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check pinned upstream payload releases
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 tools/check_updates.py --json > updates.json
+          python3 tools/check_updates.py --markdown > updates.md
+          {
+            echo "## Upstream Payload Check"
+            echo ""
+            cat updates.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          has_updates="$(python3 -c 'import json; d=json.load(open("updates.json")); print("true" if any(r["update_available"] for r in d) else "false")')"
+          echo "has_updates=$has_updates" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update tracking issue when updates are available
+        if: steps.check.outputs.has_updates == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          title="Upstream payload update available"
+          {
+            echo "Newer upstream releases were detected for one or more pinned profiles under \`profiles/*.json\`:"
+            echo ""
+            cat updates.md
+            echo ""
+            echo "Run \`python3 tools/check_updates.py\` locally to see full SHA-256 hashes before updating pins."
+          } > issue_body.md
+
+          existing="$(gh issue list --state open --search "in:title \"${title}\"" --json number --jq '.[0].number // empty')"
+          if [[ -n "$existing" ]]; then
+            gh issue edit "$existing" --body-file issue_body.md
+          else
+            gh issue create --title "$title" --body-file issue_body.md
+          fi

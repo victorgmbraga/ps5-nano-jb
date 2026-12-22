@@ -1,0 +1,228 @@
+name: Build and Publish Release
+
+on:
+  workflow_call:
+    inputs:
+      prerelease:
+        type: boolean
+        default: false
+      ref:
+        type: string
+      custom_version:
+        type: string
+      profile:
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      BUILD_TYPE: ${{ inputs.prerelease && 'pre-release' || 'stable' }}
+      CUSTOM_VERSION: ${{ inputs.custom_version }}
+      TARGET_PROFILE: ${{ inputs.profile || 'all' }}
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      full_version: ${{ steps.version.outputs.full_version }}
+      sha: ${{ steps.version.outputs.sha }}
+      mark_latest: ${{ steps.version.outputs.mark_latest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Resolve version, profiles and check for an existing release
+        id: version
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          full_version="$(python3 tools/gen_version.py --print)"
+          if [[ -z "$full_version" ]]; then
+            echo "Error: Could not compute version via tools/gen_version.py"
+            exit 1
+          fi
+          target="${TARGET_PROFILE:-all}"
+
+          if [[ "$target" == "all" ]]; then
+            profiles="$(python3 tools/profile_config.py --list | paste -sd' ' -)"
+            tag="v${full_version}"
+            mark_latest="true"
+          else
+            profile_id="$(PROFILE="$target" python3 tools/profile_config.py --get id)"
+            profiles="$profile_id"
+            if [[ "$profile_id" == "kstuff-ng" || -n "${CUSTOM_VERSION:-}" ]]; then
+              tag="v${full_version}"
+            else
+              tag="v${profile_id}-${full_version}"
+            fi
+            if [[ "$profile_id" == "kstuff-ng" ]]; then
+              mark_latest="true"
+            else
+              mark_latest="false"
+            fi
+          fi
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists. Aborting."
+            exit 1
+          fi
+
+          echo "BUILD_VERSION=$full_version" >> "$GITHUB_ENV"
+          echo "BUILD_PROFILES=$profiles" >> "$GITHUB_ENV"
+          {
+            echo "tag=$tag"
+            echo "full_version=$full_version"
+            echo "sha=$(git rev-parse HEAD)"
+            echo "mark_latest=$mark_latest"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run offline and native helper tests
+        run: make test test-native
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build or restore PS5 SDK Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: third_party/ps5-webkit-remote-loader
+          file: third_party/ps5-webkit-remote-loader/Dockerfile.sdk
+          tags: ps5-nano-jb-sdk:latest
+          load: true
+          cache-from: type=gha,scope=ps5-sdk
+          cache-to: type=gha,mode=max,scope=ps5-sdk
+
+      - name: Cache downloaded payloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/deps/*/*.elf
+            build/deps/*/*.sha256
+            build/deps/sqlite/sqlite3.c
+            build/deps/sqlite/sqlite3.h
+            !build/deps/*/*-launcher.elf
+          key: payload-deps-${{ hashFiles('profiles/*.json', 'tools/download_sqlite.sh') }}
+
+      - name: Build Installer ELFs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          rm -rf release-assets
+          mkdir -p release-assets
+          : > release-assets/manifest.tsv
+
+          for profile in $BUILD_PROFILES; do
+            echo "=== Building profile: $profile ==="
+            PROFILE="$profile" bash build_release.sh
+            elf_prefix="$(PROFILE="$profile" python3 tools/profile_config.py --get elf_prefix)"
+            app_name="$(PROFILE="$profile" python3 tools/profile_config.py --get app_name)"
+            title_id="$(PROFILE="$profile" python3 tools/profile_config.py --get title_id)"
+            elf="${elf_prefix}_v${BUILD_VERSION}.elf"
+            mv "$elf" "release-assets/$elf"
+            printf '%s\t%s\t%s\t%s\n' "$profile" "$app_name" "$title_id" "$elf" >> release-assets/manifest.tsv
+          done
+
+      - name: Upload Installer ELFs
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-build
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the built commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Download Installer ELFs
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-build
+          path: release-assets
+
+      - name: Publish release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA: ${{ needs.build.outputs.sha }}
+          MARK_LATEST: ${{ needs.build.outputs.mark_latest }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          SOURCE_REF: ${{ inputs.ref || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          title="$TAG"
+          flags=()
+          if [[ "$PRERELEASE" == "true" ]]; then
+            title="$TAG (pre-release)"
+            flags+=(--prerelease)
+          elif [[ "$MARK_LATEST" == "true" ]]; then
+            flags+=(--latest)
+          else
+            flags+=(--latest=false)
+          fi
+
+          previous_tag="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+          if [[ -n "$previous_tag" ]]; then
+            changelog="**Full Changelog** (since [$previous_tag](https://github.com/$REPO/releases/tag/$previous_tag)): https://github.com/$REPO/compare/$previous_tag...$TAG"
+          else
+            changelog="First Release."
+          fi
+
+          elf_files=()
+          while IFS=$'\t' read -r _profile _app_name _title_id elf; do
+            [[ -n "$elf" ]] || continue
+            elf_files+=("release-assets/$elf")
+          done < release-assets/manifest.tsv
+
+          if [[ "${#elf_files[@]}" -eq 0 ]]; then
+            echo "Error: release-assets/manifest.tsv listed no ELF files." >&2
+            exit 1
+          fi
+
+          {
+            if [[ "$PRERELEASE" == "true" ]]; then
+              printf '> [!WARNING]\n> This is a pre-release / test build from branch `%s`. It is intended for early testing and may contain bugs, experimental features, or unfinished changes.\n\n' "$SOURCE_REF"
+            fi
+            cat <<'HEADER'
+          ## Downloads
+
+          Pick **one** installer — all variants share the same PS5 identity (`WKKS00001`, Games tab 1st slot, RAM-only auto-hide) and cleanly replace each other:
+
+          | Variant (`PROFILE=`) | Homescreen App | Title ID | File |
+          |---|---|---|---|
+          HEADER
+            while IFS=$'\t' read -r profile app_name title_id elf; do
+              [[ -n "$elf" ]] || continue
+              printf '| `%s` | %s | `%s` | [%s](https://github.com/%s/releases/download/%s/%s) |\n' \
+                "$profile" "$app_name" "$title_id" "$elf" "$REPO" "$TAG" "$elf"
+            done < release-assets/manifest.tsv
+            printf '\n## Licenses & Third-Party Notices\n\n'
+            printf 'The installer and launcher components are licensed under [GPL-3.0](https://github.com/%s/blob/%s/LICENSE). Corresponding source links and full notices for all bundled payloads are listed in [THIRD_PARTY_NOTICES.md](https://github.com/%s/blob/%s/THIRD_PARTY_NOTICES.md).\n' \
+              "$REPO" "$SHA" "$REPO" "$SHA"
+            printf '\n---\n\n%s\n' "$changelog"
+          } > release_body.md
+
+          gh release create "$TAG" --target "$SHA" --title "$title" \
+            --notes-file release_body.md "${flags[@]}" "${elf_files[@]}"

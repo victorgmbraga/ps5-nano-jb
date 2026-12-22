@@ -1,0 +1,30 @@
+name: Pre-Release On-Demand
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Branch to build from'
+        type: string
+        required: false
+        default: main
+      profile:
+        description: 'Build profile name under profiles/ or "all" (default: all)'
+        type: string
+        required: false
+        default: all
+      custom_version:
+        description: 'Optional version suffix, such as cache-test. Leave empty for the default pre-release suffix.'
+        type: string
+        required: false
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-release.yml
+    with:
+      prerelease: true
+      ref: ${{ inputs.branch }}
+      profile: ${{ inputs.profile || 'all' }}
+      custom_version: ${{ inputs.custom_version }}

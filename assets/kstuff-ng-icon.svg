@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="ksBg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512">
+      <stop offset="0%" stop-color="#0b142c"/>
+      <stop offset="100%" stop-color="#04070f"/>
+    </linearGradient>
+    <linearGradient id="ksFrame" gradientUnits="userSpaceOnUse" x1="108" y1="78" x2="404" y2="432">
+      <stop offset="0%" stop-color="#38e8ff"/>
+      <stop offset="50%" stop-color="#0072ff"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+    <linearGradient id="ksShackle" gradientUnits="userSpaceOnUse" x1="176" y1="78" x2="342" y2="210">
+      <stop offset="0%" stop-color="#38e8ff"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="ksCore" gradientUnits="userSpaceOnUse" x1="256" y1="264" x2="256" y2="386">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#93c5fd"/>
+    </linearGradient>
+    <filter id="ksGlow" filterUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+  </defs>
+  <rect id="iconBg" width="512" height="512" rx="108" fill="url(#ksBg)"/>
+  <!-- Unlocked shackle glow -->
+  <path d="M 182 224 L 182 152 C 182 108 214 78 256 78 C 296 78 326 104 330 144" fill="none" stroke="#38e8ff" stroke-width="28" stroke-linecap="round" opacity="0.28" filter="url(#ksGlow)"/>
+  <!-- Unlocked shackle -->
+  <path d="M 182 224 L 182 152 C 182 108 214 78 256 78 C 296 78 326 104 330 144" fill="none" stroke="url(#ksShackle)" stroke-width="24" stroke-linecap="round"/>
+  <!-- Small unlock energy spark near open shackle tip -->
+  <line x1="358" y1="128" x2="376" y2="114" stroke="#38e8ff" stroke-width="10" stroke-linecap="round" opacity="0.85"/>
+  <line x1="366" y1="158" x2="388" y2="156" stroke="#38e8ff" stroke-width="10" stroke-linecap="round" opacity="0.65"/>
+  <!-- Padlock body outer glow -->
+  <rect x="116" y="218" width="280" height="214" rx="44" fill="none" stroke="#0080ff" stroke-width="24" opacity="0.32" filter="url(#ksGlow)"/>
+  <!-- Padlock body -->
+  <rect x="118" y="220" width="276" height="210" rx="42" fill="#091224" stroke="url(#ksFrame)" stroke-width="16"/>
+  <!-- Inner subtle bezel -->
+  <rect x="144" y="246" width="224" height="158" rx="22" fill="none" stroke="#38bdf8" stroke-opacity="0.18" stroke-width="4"/>
+  <!-- Keyhole emblem (glow + crisp fill) -->
+  <circle cx="256" cy="306" r="28" fill="#38e8ff" opacity="0.35" filter="url(#ksGlow)"/>
+  <circle cx="256" cy="304" r="26" fill="url(#ksCore)"/>
+  <path d="M 243 320 L 269 320 L 276 376 C 276 382 271 386 265 386 L 247 386 C 241 386 236 382 236 376 Z" fill="url(#ksCore)"/>
+</svg>

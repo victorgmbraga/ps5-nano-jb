@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en" manifest="/cache.appcache">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>[[APP_NAME_PLACEHOLDER]] Installer v[[VERSION_PLACEHOLDER]] (built [[BUILD_TIME_PLACEHOLDER]])</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+<script>
+(function () {
+  'use strict';
+  var cache = window.applicationCache;
+  var failed = false;
+  var downloading = false;
+  var healing = false;
+  var version = '[[VERSION_PLACEHOLDER]]';
+  var cacheReady = false;
+
+  // Action routes require POST and this marker. A cross-origin form cannot set
+  // a custom header; the server's CORS allow-list rejects the preflight.
+  function action(url) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'X-WKALI-Request': '1' }
+    });
+  }
+
+  function tryClose() {
+    try { if (typeof window.close === 'function') window.close(); } catch (_) {}
+  }
+
+  var match = /PlayStation 5\/(\d+\.\d+)/.exec(navigator.userAgent);
+  var params = typeof location !== 'undefined' && location.search ? new URLSearchParams(location.search) : null;
+  var fwArg = params ? params.get('fw') : null;
+  var isRetry = params ? params.get('retry') === '1' : false;
+  if (!match && fwArg) {
+    match = ['PlayStation 5/' + fwArg, fwArg];
+  }
+  var fw = match ? parseFloat(match[1]) : 0;
+  var hasWobkot = fw >= 3.00 && fw <= 13.60;
+  var unsupported = !!match && !hasWobkot;
+
+  function exitFailed() {
+    failed = true;
+    action('/exit').catch(function () { });
+    tryClose();
+  }
+
+  // Silent one-shot self-heal: on a mid-download cache error or incomplete
+  // marker during the initial attempt, clear WebKit data once so the native
+  // installer re-launches with ?retry=1. Never loops on retry=1.
+  function selfHeal() {
+    if (failed || healing) return;
+    if (isRetry) {
+      exitFailed();
+      return;
+    }
+    healing = true;
+    failed = true;
+    action('/clear-webkit-data')
+      .then(function (response) {
+        if (!response.ok) exitFailed();
+      })
+      .catch(exitFailed);
+  }
+
+  function install() {
+    if (failed || cacheReady) return;
+    downloading = false;
+    cacheReady = true;
+    // Check the active cache before creating its homescreen shortcut.
+    fetch('/app/' + version + '/__complete__')
+      .then(function (response) { return response.text(); })
+      .then(function (marker) {
+        if (marker.trim() !== version) {
+          selfHeal();
+          return null;
+        }
+        return action('/install');
+      })
+      .then(function (response) {
+        if (!response) return;
+        if (!response.ok) {
+          exitFailed();
+          return;
+        }
+        tryClose();
+      })
+      .catch(function () { exitFailed(); });
+  }
+
+  if (unsupported) {
+    exitFailed();
+    return;
+  }
+
+  if (!cache) {
+    exitFailed();
+    return;
+  }
+
+  cache.addEventListener('downloading', function () {
+    downloading = true;
+  });
+  cache.addEventListener('cached', install);
+  cache.addEventListener('noupdate', install);
+  cache.addEventListener('updateready', function () {
+    if (failed || cacheReady) return;
+    downloading = false;
+    // swapCache() throws InvalidStateError unless the cache is genuinely
+    // UPDATEREADY, which is not the case when an update finished having replaced
+    // nothing. Never fatal: install() re-reads the __complete__ marker, so an
+    // unswapped cache is still validated before the shortcut is created.
+    if (cache.status === cache.UPDATEREADY) {
+      try { cache.swapCache(); } catch (error) { /* already the active cache */ }
+    }
+    install();
+  });
+  cache.addEventListener('error', function () {
+    if (failed || cacheReady) return;
+    if (downloading) selfHeal();
+    else exitFailed();
+  });
+  cache.addEventListener('obsolete', function () {
+    if (failed || cacheReady) return;
+    exitFailed();
+  });
+})();
+</script>
+</body>
+</html>

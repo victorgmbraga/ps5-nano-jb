@@ -1,0 +1,11 @@
+{
+    "titleId": "[[TITLE_ID_PLACEHOLDER]]",
+    "applicationCategoryType": 65536,
+    "deeplinkUri": "http://127.0.0.1:[[PORT_PLACEHOLDER]]/app/index.html",
+    "localizedParameters": {
+        "defaultLanguage": "en-US",
+        "en-US": {
+            "titleName": "[[APP_NAME_PLACEHOLDER]]"
+        }
+    }
+}

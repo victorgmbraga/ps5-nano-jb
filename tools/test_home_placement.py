@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Offline host unit tests for src/home_placement.c."""
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SQLITE_DIR = os.path.join(REPO, "build", "deps", "sqlite")
+SQLITE_C = os.path.join(SQLITE_DIR, "sqlite3.c")
+SQLITE_H = os.path.join(SQLITE_DIR, "sqlite3.h")
+
+
+def create_fixture_dbs(app_db_path, info_db_path):
+    """Build minimal PS5 FW 11.60 app.db and appinfo.db fixtures."""
+    con = sqlite3.connect(app_db_path)
+    con.executescript(
+        """
+        CREATE TABLE tbl_contentinfo (
+            titleId TEXT PRIMARY KEY,
+            titleName TEXT,
+            categoryType INT,
+            dispLocation INT,
+            sortPriority INT,
+            localConceptId TEXT,
+            pprHubAppUri TEXT,
+            AppInfoJson TEXT
+        );
+        CREATE TABLE tbl_conceptmetadata (
+            localConceptId TEXT PRIMARY KEY,
+            dispLocation INT,
+            sortPriority INT,
+            ConceptInfoJson TEXT
+        );
+        CREATE TABLE tbl_iconinfo_0395971800 (
+            titleId TEXT PRIMARY KEY,
+            dispLocation INT,
+            visible INT,
+            pinnedStatus INT,
+            lastAccessIndex INT,
+            deeplinkUri TEXT,
+            hubAppUri TEXT,
+            localConceptId TEXT
+        );
+        CREATE TABLE tbl_concepticoninfo_0395971800 (
+            localConceptId TEXT PRIMARY KEY,
+            primaryTitleId TEXT,
+            dispLocation INT,
+            validFlag INT,
+            lastAccessIndex INT,
+            deeplinkUri TEXT,
+            hubAppUri TEXT
+        );
+        """
+    )
+
+    wkks_app_json = json.dumps(
+        {
+            "CATEGORY_TYPE": 65536,
+            "DEEPLINK_URI": "http://127.0.0.1:18182/app/index.html",
+            "DISPLAYLOCATION": 188,
+            "HUBAPP_URI": "psmediahub:main?titleId=WKKS00001",
+            "_sort_priority": 100,
+        },
+        separators=(",", ":"),
+    )
+    wkks_concept_json = json.dumps(
+        {
+            "field_list": [
+                {"data": 2, "key": "content_type", "size": 8, "type": 0},
+                {
+                    "data": "http://127.0.0.1:18182/app/index.html",
+                    "key": "deeplink_uri",
+                    "size": 37,
+                    "type": 2,
+                },
+                {"data": 188, "key": "display_location", "size": 8, "type": 0},
+                {
+                    "data": "psmediahub:main?titleId=WKKS00001",
+                    "key": "hubapp_uri",
+                    "size": 33,
+                    "type": 2,
+                },
+                {"data": 100, "key": "sort_priority", "size": 8, "type": 0},
+            ]
+        },
+        separators=(",", ":"),
+    )
+
+    con.executemany(
+        "INSERT INTO tbl_contentinfo VALUES (?,?,?,?,?,?,?,?)",
+        [
+            ("NPXS40047", "PlayStation Store", 67108864, 146, 6, "cid:local:NPXS40047", "pshome:gamestore", "{}"),
+            ("PPSA21564", "ASTRO BOT", 0, 138, 100, "cid:scp:000000000098a0fc", "pshome:gamehub?titleId=PPSA21564", '{"_sort_priority":100}'),
+            ("WKKS00001", "kstuff-ng", 65536, 188, 100, "cid:local:WKKS00001", "psmediahub:main?titleId=WKKS00001", wkks_app_json),
+        ],
+    )
+    con.executemany(
+        "INSERT INTO tbl_conceptmetadata VALUES (?,?,?,?)",
+        [
+            ("cid:local:NPXS40047", 146, 6, "{}"),
+            ("cid:scp:000000000098a0fc", 138, 100, "{}"),
+            ("cid:local:WKKS00001", 188, 100, wkks_concept_json),
+        ],
+    )
+    con.executemany(
+        "INSERT INTO tbl_iconinfo_0395971800 VALUES (?,?,?,?,?,?,?,?)",
+        [
+            ("NPXS40047", 146, 1, None, 2, "", "pshome:gamestore", "cid:local:NPXS40047"),
+            ("PPSA21564", 138, 1, None, 1585, "psgm:play?id=PPSA21564", "pshome:gamehub?titleId=PPSA21564", "cid:scp:000000000098a0fc"),
+            ("WKKS00001", 188, 1, None, 1000, "http://127.0.0.1:18182/app/index.html", "psmediahub:main?titleId=WKKS00001", "cid:local:WKKS00001"),
+        ],
+    )
+    con.executemany(
+        "INSERT INTO tbl_concepticoninfo_0395971800 VALUES (?,?,?,?,?,?,?)",
+        [
+            ("cid:local:NPXS40047", "NPXS40047", 146, 1, 2, "", "pshome:gamestore"),
+            ("cid:scp:000000000098a0fc", "PPSA21564", 1162, 1, 1585, "psgm:play?id=PPSA21564", "pshome:gamehub?titleId=PPSA21564"),
+            ("cid:local:WKKS00001", "WKKS00001", 2236, 1, 1000, "http://127.0.0.1:18182/app/index.html", "psmediahub:main?titleId=WKKS00001"),
+        ],
+    )
+    con.commit()
+    con.close()
+
+    con2 = sqlite3.connect(info_db_path)
+    con2.executescript(
+        """
+        CREATE TABLE tbl_appinfo (titleId TEXT, key TEXT, val);
+        CREATE TABLE tbl_conceptinfo (local_concept_id TEXT, key TEXT, val);
+        """
+    )
+    con2.executemany(
+        "INSERT INTO tbl_appinfo VALUES (?,?,?)",
+        [
+            ("WKKS00001", "CATEGORY_TYPE", 65536),
+            ("WKKS00001", "DISPLAYLOCATION", 188),
+            ("WKKS00001", "HUBAPP_URI", "psmediahub:main?titleId=WKKS00001"),
+            ("WKKS00001", "_sort_priority", 100),
+            ("PPSA21564", "DISPLAYLOCATION", 138),
+            ("PPSA21564", "_sort_priority", 100),
+        ],
+    )
+    con2.executemany(
+        "INSERT INTO tbl_conceptinfo VALUES (?,?,?)",
+        [
+            ("cid:local:WKKS00001", "display_location", 188),
+            ("cid:local:WKKS00001", "hubapp_uri", "psmediahub:main?titleId=WKKS00001"),
+            ("cid:local:WKKS00001", "sort_priority", 100),
+            ("cid:scp:000000000098a0fc", "sort_priority", 100),
+        ],
+    )
+    con2.commit()
+    con2.close()
+
+
+def verify_fixture_dbs(app_db_path, info_db_path):
+    con = sqlite3.connect(app_db_path)
+    row = con.execute(
+        "SELECT categoryType, dispLocation, sortPriority, pprHubAppUri, AppInfoJson "
+        "FROM tbl_contentinfo WHERE titleId='WKKS00001'"
+    ).fetchone()
+    assert row[:4] == (65536, 138, 50, "pshome:gamehub?titleId=WKKS00001"), row[:4]
+    aj = json.loads(row[4])
+    assert aj["CATEGORY_TYPE"] == 65536
+    assert aj["DISPLAYLOCATION"] == 138
+    assert aj["_sort_priority"] == 50
+    assert aj["HUBAPP_URI"] == "pshome:gamehub?titleId=WKKS00001"
+    assert aj["DEEPLINK_URI"] == "http://127.0.0.1:18182/app/index.html"
+
+    cm = con.execute(
+        "SELECT dispLocation, sortPriority, ConceptInfoJson "
+        "FROM tbl_conceptmetadata WHERE localConceptId='cid:local:WKKS00001'"
+    ).fetchone()
+    assert cm[:2] == (138, 50), cm[:2]
+    cj = json.loads(cm[2])
+    fields = {f["key"]: f["data"] for f in cj["field_list"]}
+    assert fields["display_location"] == 138
+    assert fields["sort_priority"] == 50
+
+    ic = con.execute(
+        "SELECT dispLocation, visible, hubAppUri FROM tbl_iconinfo_0395971800 WHERE titleId='WKKS00001'"
+    ).fetchone()
+    assert ic == (138, 1, "pshome:gamehub?titleId=WKKS00001"), ic
+
+    ci = con.execute(
+        "SELECT dispLocation, validFlag, hubAppUri FROM tbl_concepticoninfo_0395971800 WHERE primaryTitleId='WKKS00001'"
+    ).fetchone()
+    assert ci == (1162, 1, "pshome:gamehub?titleId=WKKS00001"), ci
+
+    # Verify exact HomeUI Games bar ordering (sortPriority beats newer lastAccessIndex)
+    order = [
+        r[0]
+        for r in con.execute(
+            "SELECT icon.titleId FROM tbl_iconinfo_0395971800 AS icon "
+            "LEFT OUTER JOIN tbl_contentinfo AS content USING (titleId) "
+            "WHERE icon.visible=1 AND (icon.dispLocation & 2)<>0 AND (icon.dispLocation & 128)<>0 "
+            "ORDER BY content.sortPriority ASC, icon.lastAccessIndex DESC"
+        )
+    ]
+    assert order == ["NPXS40047", "WKKS00001", "PPSA21564"], f"unexpected order: {order}"
+
+    # Verify unrelated titles were never modified
+    ppsa = con.execute(
+        "SELECT dispLocation, sortPriority FROM tbl_contentinfo WHERE titleId='PPSA21564'"
+    ).fetchone()
+    assert ppsa == (138, 100), ppsa
+    con.close()
+
+    con2 = sqlite3.connect(info_db_path)
+    kv_app = dict(con2.execute("SELECT key, val FROM tbl_appinfo WHERE titleId='WKKS00001'"))
+    assert kv_app["CATEGORY_TYPE"] == 65536
+    assert kv_app["DISPLAYLOCATION"] == 138
+    assert kv_app["_sort_priority"] == 50
+    assert kv_app["HUBAPP_URI"] == "pshome:gamehub?titleId=WKKS00001"
+
+    kv_con = dict(con2.execute("SELECT key, val FROM tbl_conceptinfo WHERE local_concept_id='cid:local:WKKS00001'"))
+    assert kv_con["display_location"] == 138
+    assert kv_con["sort_priority"] == 50
+    assert kv_con["hubapp_uri"] == "pshome:gamehub?titleId=WKKS00001"
+
+    ppsa_sp = con2.execute(
+        "SELECT val FROM tbl_appinfo WHERE titleId='PPSA21564' AND key='_sort_priority'"
+    ).fetchone()[0]
+    assert ppsa_sp == 100
+    con2.close()
+
+
+def main():
+    cc = os.environ.get("HOST_CC", "cc")
+    with tempfile.TemporaryDirectory(prefix="wkal-home-placement-") as tmp:
+        # 1. Always run pure C helper tests (zero SQLite build dependency).
+        pure_bin = os.path.join(tmp, "test-home-placement-pure")
+        subprocess.run(
+            [
+                cc,
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-O1",
+                "-DWKAL_HOME_PLACEMENT_NO_SQLITE",
+                "-I" + os.path.join(REPO, "include"),
+                os.path.join(REPO, "src", "home_placement.c"),
+                os.path.join(REPO, "tools", "test_home_placement.c"),
+                "-o",
+                pure_bin,
+            ],
+            check=True,
+        )
+        subprocess.run([pure_bin], check=True)
+
+        # 2. When SQLite amalgamation is present locally, also run full DB tests.
+        if os.path.isfile(SQLITE_C) and os.path.isfile(SQLITE_H):
+            sq_obj = os.path.join(tmp, "sqlite3.o")
+            subprocess.run(
+                [
+                    cc,
+                    "-O1",
+                    "-I" + SQLITE_DIR,
+                    "-DSQLITE_THREADSAFE=0",
+                    "-DSQLITE_OMIT_LOAD_EXTENSION=1",
+                    "-DSQLITE_ENABLE_JSON1=1",
+                    "-c",
+                    SQLITE_C,
+                    "-o",
+                    sq_obj,
+                ],
+                check=True,
+            )
+            db_bin = os.path.join(tmp, "test-home-placement-db")
+            subprocess.run(
+                [
+                    cc,
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-O1",
+                    "-I" + os.path.join(REPO, "include"),
+                    "-I" + SQLITE_DIR,
+                    os.path.join(REPO, "src", "home_placement.c"),
+                    os.path.join(REPO, "tools", "test_home_placement.c"),
+                    sq_obj,
+                    "-o",
+                    db_bin,
+                ],
+                check=True,
+            )
+            app_db = os.path.join(tmp, "app.db")
+            info_db = os.path.join(tmp, "appinfo.db")
+            create_fixture_dbs(app_db, info_db)
+            subprocess.run([db_bin, app_db, info_db], check=True)
+            verify_fixture_dbs(app_db, info_db)
+            print("Home placement checks passed: pure helpers + live SQLite app.db/appinfo.db fixtures.")
+        else:
+            print("Home placement checks passed: pure helpers (SQLite amalgamation not cached).")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
