@@ -60,6 +60,17 @@ def main():
         and os.path.basename(default["payloads"][1]["dest"]) == "shadowmountplus.elf",
         "unexpected ShadowMountPlus step in nano-jb",
     )
+    si = default.get("shell_icon")
+    require(si is not None, "nano-jb must configure shell_icon for ShadowMountPlus")
+    require(si["title_id"] == "FAKE10101", f"unexpected shell_icon title_id: {si['title_id']}")
+    require(
+        os.path.basename(si["icon_path"]) == "shadowmount-plus-icon.svg",
+        f"unexpected shell_icon icon_path: {si['icon_path']}",
+    )
+    require(
+        si["notify_icon_path"] == "/user/data/shadowmount/smp_icon.png",
+        f"unexpected shell_icon notify_icon_path: {si['notify_icon_path']}",
+    )
     require(default["payloads"][2]["repo"] == "drakmor/nanoDNS" and default["payloads"][2]["asset"] == "nanodns.elf",
             "unexpected nanoDNS step in nano-jb")
 
@@ -164,6 +175,7 @@ def main():
             "#define WKAL_HIDE_AFTER_LAUNCH 0",
             "#define WKAL_CONFIGURE_LOCAL_DNS 0",
             "#define WKAL_HAS_COMPANION_INSTALLER 0",
+            "#define WKAL_HAS_SHELL_ICON 0",
         ):
             require(snippet in hdr, f"missing in generated wkali_profile.h: {snippet}")
 
@@ -373,6 +385,34 @@ def main():
         expect_profile_error(
             lambda: profile_config.load_profile(write_variant("bad_sort.json", lambda d: d.update(sort_priority=1000)), env={}),
             "out-of-range sort_priority",
+        )
+        expect_profile_error(
+            lambda: profile_config.load_profile(
+                write_variant(
+                    "bad_shell_icon_tid.json",
+                    lambda d: d["payload"].update(
+                        shell_icon={"title_id": "WKCJ00001", "icon": "assets/shadowmount-plus-icon.svg"}
+                    ),
+                ),
+                env={},
+            ),
+            "shell_icon title_id colliding with own title_id",
+        )
+        expect_profile_error(
+            lambda: profile_config.load_profile(
+                write_variant(
+                    "bad_shell_icon_notify.json",
+                    lambda d: d["payload"].update(
+                        shell_icon={
+                            "title_id": "FAKE10101",
+                            "icon": "assets/shadowmount-plus-icon.svg",
+                            "notify_icon_path": "/etc/passwd",
+                        }
+                    ),
+                ),
+                env={},
+            ),
+            "shell_icon notify_icon_path outside /user/data/",
         )
         expect_profile_error(
             lambda: profile_config.load_profile(

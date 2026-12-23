@@ -18,6 +18,9 @@
 #include "app_installer.h"
 #include "home_placement.h"
 #include "local_dns.h"
+#if WKAL_HAS_SHELL_ICON
+#include "shell_icon_sync.h"
+#endif
 #include "simulate_corrupt.h"
 
 /* Cross-origin access is limited to the loopback installer page. Action routes
@@ -188,6 +191,19 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
             }
 #endif
             write_nano_install_meta();
+#if WKAL_HAS_SHELL_ICON
+            int si_rc = wkal_shell_icon_sync();
+            if (si_rc == WKAL_SHELL_ICON_UPDATED) {
+                installer_log("[WKALI] Synchronized %s homescreen/notification icon.\n",
+                              WKAL_SHELL_ICON_TITLE_ID);
+            } else if (si_rc == WKAL_SHELL_ICON_UNCHANGED) {
+                installer_log("[WKALI] %s icon already up to date (or not yet installed).\n",
+                              WKAL_SHELL_ICON_TITLE_ID);
+            } else {
+                installer_log("[WKALI] Warning: failed to sync %s icon (%d); app still installed.\n",
+                              WKAL_SHELL_ICON_TITLE_ID, si_rc);
+            }
+#endif
 #if WKAL_CONFIGURE_LOCAL_DNS
             wkal_local_dns_result_t dns_res;
             int dns_rc = wkal_local_dns_apply(&dns_res);

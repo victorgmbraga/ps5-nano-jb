@@ -45,7 +45,13 @@ The homescreen page runs `frontend/autoloader/app.js` directly:
    unified payload plan (`launcher/runner_plan.c`):
    `kstuff.elf` → `shadowmountplus.elf` → `nanodns.elf`. (Local DNS `127.0.0.1`
    configuration is performed once during installation, not on every launch, so
-   any manual PS5 DNS settings are preserved across reboots.)
+   any manual PS5 DNS settings are preserved across reboots.) When staging
+   `shadowmountplus.elf`, `tools/build_launcher.sh` replaces its embedded
+   512×512 PNG icon in memory via `tools/patch_elf_icon.py` with the rendered
+   `assets/shadowmount-plus-icon.svg` (keeping the SHA-256-verified upstream
+   binary in `build/deps/` untouched) so ShadowMount+'s homescreen tile
+   (`FAKE10101`), notification icon (`/user/data/shadowmount/smp_icon.png`),
+   and WebUI favicon all match the Nano JB / Nano Store visual language.
 
    Each ELF is stored raw-DEFLATE compressed inside `runner.elf` (keeping
    AppCache, WebKit heap, and `SceRedisServer` mappings lean) and inflated one
@@ -85,7 +91,12 @@ The installation and dispatch flow is fully automated:
    (`tools/download_sqlite.sh`). When `configure_local_dns` is enabled, `/install`
    also calls `wkal_local_dns_apply()` (`src/local_dns.c`) once to configure the
    active `NET_01_10` profile and kernel resolver to `127.0.0.1` for `nanoDNS`
-   without touching DNS on later homescreen launches.
+   without touching DNS on later homescreen launches. If ShadowMount+'s
+   `FAKE10101` shortcut or `/user/data/shadowmount/smp_icon.png` already exist
+   from an earlier installation, `/install` also calls `wkal_shell_icon_sync()`
+   (`src/shell_icon_sync.c`) to update `icon0.png`, re-register `FAKE10101` via
+   `SceAppInstUtil`, sync `/user/appmeta/FAKE10101/icon0.png`, and refresh the
+   notification icon.
 5. On subsequent launches from the homescreen, the pointer page (`/app/index.html`)
    checks cache completeness and navigates directly to `/app/<version>/index.html`.
 
@@ -213,6 +224,9 @@ operations are redirected into a temporary tree.
 - `tools/test_home_placement.py` — validates Games-tab placement
   (`displayLocation` / `sortPriority`) helpers and SQLite `app.db`/`appinfo.db`
   synchronization fixtures.
+- `tools/test_shell_icon.py` — verifies embedded 512×512 PNG patching inside
+  payload ELFs (`tools/patch_elf_icon.py`) and existing-install homescreen,
+  `appmeta`, and notification icon synchronization (`src/shell_icon_sync.c`).
 - `tools/test_installer.js` & `tools/test_selection_flow.js` — verify the silent
   installer page, cache events, marker gate, firmware gating, browser auto-close,
   and pointer redirection.

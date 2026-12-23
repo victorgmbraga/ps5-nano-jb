@@ -68,6 +68,7 @@ endif
 COMPANION_BUILD := build/companion
 COMPANION_H := $(COMPANION_BUILD)/companion_asset.h
 EXTRA_ELF_DEPS :=
+EXTRA_LAUNCHER_DEPS :=
 ifeq ($(PROFILE_HAS_COMPANION),1)
 SRCS += src/companion_install.c \
         third_party/ps5-elfldr/elfldr.c \
@@ -75,6 +76,12 @@ SRCS += src/companion_install.c \
         third_party/ps5-elfldr/notify.c
 CFLAGS += -I$(COMPANION_BUILD) -Ithird_party/ps5-elfldr
 EXTRA_ELF_DEPS += $(COMPANION_H)
+endif
+ifeq ($(PROFILE_HAS_SHELL_ICON),1)
+ICONS += $(SHELL_ICON_PNG)
+SRCS += src/shell_icon_sync.c
+EXTRA_ELF_DEPS += $(SHELL_ICON_PNG)
+EXTRA_LAUNCHER_DEPS += $(SHELL_ICON_PNG) tools/patch_elf_icon.py
 endif
 
 all: $(ELF)
@@ -100,6 +107,7 @@ test:
 	$(PYTHON) tools/test_home_placement.py
 	$(PYTHON) tools/test_local_dns.py
 	$(PYTHON) tools/test_companion_install.py
+	$(PYTHON) tools/test_shell_icon.py
 	$(PYTHON) tools/test_manifest.py
 	node tools/test_installer.js
 	node tools/test_selection_flow.js
@@ -111,6 +119,11 @@ test-native:
 icons: $(ICONS)
 assets/icon0.png: $(PROFILE_ICON) $(PROFILE_HEADER) tools/gen_icons.py
 	$(PYTHON) tools/gen_icons.py
+
+ifeq ($(PROFILE_HAS_SHELL_ICON),1)
+$(SHELL_ICON_PNG): $(SHELL_ICON_SRC) $(PROFILE_HEADER) tools/gen_icons.py
+	$(PYTHON) tools/gen_icons.py --input $(SHELL_ICON_SRC) --output $@
+endif
 
 payload-deps:
 	./tools/download_deps.sh
@@ -136,7 +149,7 @@ $(COMPANION_H): $(COMPANION_BIN) tools/gen_companion_asset.py
 	    --incbin-path $(COMPANION_BUILD)/companion.bin
 endif
 
-$(PAYLOAD_LAUNCHER): $(PAYLOAD_BINS) $(PROFILE_HEADER) $(INSTALLER_COMMON)/inflate.c $(INSTALLER_COMMON)/inflate.h launcher/bootstrap.c launcher/runner.c launcher/runner_plan.c include/runner_plan.h launcher/shellcore_guard.c include/shellcore_guard.h launcher/shellui_hide.c launcher/shellui_hide_hooks.c launcher/shellui_hide_boot.S launcher/shellui_hide.ld include/shellui_hide.h include/shellui_hide_shared.h src/browser_close.c include/browser_close.h tools/build_launcher.sh $(wildcard third_party/ps5-elfldr/*.c third_party/ps5-elfldr/*.h)
+$(PAYLOAD_LAUNCHER): $(PAYLOAD_BINS) $(EXTRA_LAUNCHER_DEPS) $(PROFILE_HEADER) $(INSTALLER_COMMON)/inflate.c $(INSTALLER_COMMON)/inflate.h launcher/bootstrap.c launcher/runner.c launcher/runner_plan.c include/runner_plan.h launcher/shellcore_guard.c include/shellcore_guard.h launcher/shellui_hide.c launcher/shellui_hide_hooks.c launcher/shellui_hide_boot.S launcher/shellui_hide.ld include/shellui_hide.h include/shellui_hide_shared.h src/browser_close.c include/browser_close.h tools/build_launcher.sh $(wildcard third_party/ps5-elfldr/*.c third_party/ps5-elfldr/*.h)
 	./tools/build_launcher.sh
 
 # Homescreen page: the profile's payload is embedded in the one-shot launcher,
@@ -176,7 +189,7 @@ dev: page
 	$(PYTHON) -m http.server 8123 --bind 127.0.0.1 --directory build/autoloader
 
 clean:
-	rm -rf $(STAGE) build/autoloader build/launcher $(COMPANION_BUILD)
+	rm -rf $(STAGE) build/autoloader build/launcher build/icons $(COMPANION_BUILD)
 	rm -f $(ELF) $(REGISTRY) $(SQLITE_OBJ) include/wkali_version.h $(PROFILE_HEADER) $(PROFILE_MK) \
 	      assets/param.json $(ICONS) frontend/installer-page/logo.svg $(PAYLOAD_LAUNCHER)
 

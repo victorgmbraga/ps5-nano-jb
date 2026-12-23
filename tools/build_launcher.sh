@@ -60,10 +60,12 @@ import zlib
 
 root, work = sys.argv[1], sys.argv[2]
 sys.path.insert(0, os.path.join(root, "tools"))
+from patch_elf_icon import IconPatchError, patch_elf_icon_bytes
 from profile_config import c_string, load_profile
 
 profile = load_profile()
 payloads = profile["payloads"]
+shell_icon = profile.get("shell_icon")
 
 asset_files = []
 lines = [
@@ -81,6 +83,27 @@ for idx, p in enumerate(payloads):
 
     with open(src, "rb") as f:
         raw = f.read()
+
+    if p.get("shell_icon"):
+        png_path = shell_icon["png_path"] if shell_icon else ""
+        if not png_path or not os.path.isfile(png_path):
+            print(
+                f"Error: rendered shell icon PNG {png_path!r} is missing; run 'make icons' first.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        with open(png_path, "rb") as pf:
+            png_bytes = pf.read()
+        try:
+            raw, info = patch_elf_icon_bytes(raw, png_bytes)
+        except IconPatchError as exc:
+            print(f"Error patching embedded icon in {p['name']}: {exc}", file=sys.stderr)
+            sys.exit(1)
+        print(
+            f"Patched embedded icon in {p['name']} "
+            f"(offset=0x{info['png_offset']:x}, {info['orig_size']} -> {info['new_size']} bytes)",
+            file=sys.stderr,
+        )
 
     co = zlib.compressobj(level=9, wbits=-15)
     comp = co.compress(raw) + co.flush()

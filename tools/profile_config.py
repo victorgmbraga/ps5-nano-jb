@@ -338,6 +338,43 @@ def _normalize_payload(raw_payload, idx, profile_id, app_name, deps_dir, base_di
         payload_dest = candidate_dest
 
     used_dests.add(payload_dest)
+
+    shell_icon = None
+    raw_si = raw_payload.get("shell_icon")
+    if raw_si is not None:
+        if not isinstance(raw_si, dict):
+            raise ProfileError(f"Profile {profile_id!r} {label}.shell_icon must be a JSON object")
+        si_tid = str(raw_si.get("title_id") or "").strip()
+        if not RE_TITLE_ID.match(si_tid):
+            raise ProfileError(
+                f"Invalid {label}.shell_icon.title_id {si_tid!r}; expected 9 uppercase alphanumeric chars"
+            )
+        si_icon_rel = str(raw_si.get("icon") or "").strip()
+        if not si_icon_rel:
+            raise ProfileError(f"Profile {profile_id!r} {label}.shell_icon.icon is required")
+        si_icon_path = _resolve_repo_path(si_icon_rel, base_dir)
+        if not os.path.isfile(si_icon_path):
+            raise ProfileError(
+                f"Shell icon file not found: {si_icon_rel!r} (resolved to {si_icon_path})"
+            )
+        if si_icon_path.lower().endswith(".png"):
+            validate_png_icon(si_icon_path)
+        si_notify = str(raw_si.get("notify_icon_path") or "").strip()
+        if si_notify:
+            if (
+                not si_notify.startswith("/user/data/")
+                or len(si_notify) > 200
+                or RE_CONTROL.search(si_notify)
+                or "\\" in si_notify
+                or ".." in si_notify.split("/")
+            ):
+                raise ProfileError(f"Invalid {label}.shell_icon.notify_icon_path {si_notify!r}")
+        shell_icon = {
+            "title_id": si_tid,
+            "icon_path": si_icon_path,
+            "notify_icon_path": si_notify,
+        }
+
     return {
         "name": payload_name,
         "process_name": process_name,
@@ -354,6 +391,7 @@ def _normalize_payload(raw_payload, idx, profile_id, app_name, deps_dir, base_di
         "asset_sha256": payload_asset_sha256,
         "sha256": payload_sha256,
         "dest": payload_dest,
+        "shell_icon": shell_icon,
     }
 
 
@@ -475,6 +513,7 @@ def load_profile(profile_spec=None, env=None):
     payloads = []
     seen_procs = set()
     used_dests = set()
+    shell_icon = None
     for idx, item in enumerate(raw_payloads):
         norm = _normalize_payload(
             item,
@@ -492,6 +531,30 @@ def load_profile(profile_spec=None, env=None):
                 f"Profile {profile_id!r} has duplicate payload process_name {norm['process_name']!r}"
             )
         seen_procs.add(norm["process_name"])
+        if norm.get("shell_icon"):
+            if shell_icon is not None:
+                raise ProfileError(
+                    f"Profile {profile_id!r} may define at most one payload shell_icon"
+                )
+            si = norm["shell_icon"]
+            if si["title_id"] == title_id:
+                raise ProfileError(
+                    f"Profile {profile_id!r} shell_icon.title_id cannot equal own title_id"
+                )
+            if si["title_id"] in RESERVED_UPSTREAM_TITLE_IDS:
+                raise ProfileError(
+                    f"Profile {profile_id!r} shell_icon.title_id collides with reserved {si['title_id']}"
+                )
+            png_rel = f"build/icons/{profile_id}-shell-icon0.png"
+            shell_icon = {
+                "payload_index": idx,
+                "payload_name": norm["name"],
+                "title_id": si["title_id"],
+                "icon_path": si["icon_path"],
+                "notify_icon_path": si["notify_icon_path"],
+                "png_rel": png_rel,
+                "png_path": os.path.join(REPO, png_rel),
+            }
         payloads.append(norm)
 
     companion_installer = None
@@ -514,6 +577,10 @@ def load_profile(profile_spec=None, env=None):
             raise ProfileError(f"Invalid companion_installer.title_id {comp_tid!r}")
         if comp_tid == title_id:
             raise ProfileError(f"Profile {profile_id!r} companion_installer.title_id cannot equal own title_id")
+        if shell_icon and comp_tid == shell_icon["title_id"]:
+            raise ProfileError(
+                f"Profile {profile_id!r} companion_installer.title_id cannot equal shell_icon.title_id"
+            )
         if comp_tid in RESERVED_UPSTREAM_TITLE_IDS:
             raise ProfileError(f"Profile {profile_id!r} companion_installer.title_id collides with reserved {comp_tid}")
         comp_thread = str(raw_comp.get("thread_name", "")).strip()
@@ -580,6 +647,7 @@ def load_profile(profile_spec=None, env=None):
         "hide_after_launch": hide_after_launch,
         "configure_local_dns": configure_local_dns,
         "companion_installer": companion_installer,
+        "shell_icon": shell_icon,
         "deps_dir": deps_dir,
         "deps_stamp": deps_stamp,
         "launcher_name": launcher_name,
@@ -598,6 +666,7 @@ def c_string(value):
 def header_text(profile):
     payload = profile["payload"]
     comp = profile.get("companion_installer")
+    si = profile.get("shell_icon")
     return (
         "#pragma once\n"
         "/* Auto-generated by tools/profile_config.py - do not edit. */\n"
@@ -622,6 +691,10 @@ def header_text(profile):
         f'#define WKAL_COMPANION_THREAD_NAME {c_string(comp["thread_name"] if comp else "")}\n'
         f'#define WKAL_COMPANION_REPO {c_string(comp["repo"] if comp else "")}\n'
         f'#define WKAL_COMPANION_TAG {c_string(comp["tag"] if comp else "")}\n'
+        f'#define WKAL_HAS_SHELL_ICON {1 if si else 0}\n'
+        f'#define WKAL_SHELL_ICON_TITLE_ID {c_string(si["title_id"] if si else "")}\n'
+        f'#define WKAL_SHELL_ICON_NOTIFY_PATH {c_string(si["notify_icon_path"] if si else "")}\n'
+        f'#define WKAL_SHELL_ICON_PNG {c_string(si["png_rel"] if si else "")}\n'
     )
 
 
@@ -648,6 +721,7 @@ def flat_fields(profile):
     payload = profile["payload"]
     payload_dests = [p["dest"] for p in profile["payloads"]]
     comp = profile.get("companion_installer")
+    si = profile.get("shell_icon")
     return {
         "id": profile["id"],
         "variant_of": profile["variant_of"],
@@ -667,6 +741,10 @@ def flat_fields(profile):
         "companion_name": comp["name"] if comp else "",
         "companion_title_id": comp["title_id"] if comp else "",
         "companion_bin": comp["dest"] if comp else "",
+        "has_shell_icon": "1" if si else "0",
+        "shell_icon_title_id": si["title_id"] if si else "",
+        "shell_icon_src": si["icon_path"] if si else "",
+        "shell_icon_png": si["png_rel"] if si else "",
         "deps_dir": profile["deps_dir"],
         "deps_stamp": profile["deps_stamp"],
         "launcher_name": profile["launcher_name"],
@@ -706,6 +784,9 @@ def make_vars_text(profile):
         f"PROFILE_CONFIGURE_LOCAL_DNS := {mk_escape(fields['configure_local_dns'])}\n"
         f"PROFILE_HAS_COMPANION := {mk_escape(fields['has_companion'])}\n"
         f"COMPANION_BIN := {mk_escape(fields['companion_bin'])}\n"
+        f"PROFILE_HAS_SHELL_ICON := {mk_escape(fields['has_shell_icon'])}\n"
+        f"SHELL_ICON_SRC := {mk_escape(fields['shell_icon_src'])}\n"
+        f"SHELL_ICON_PNG := {mk_escape(fields['shell_icon_png'])}\n"
     )
 
 
