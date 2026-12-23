@@ -177,8 +177,11 @@ def verify_fixture_dbs(app_db_path, info_db_path):
     assert cm[:2] == (138, 50), cm[:2]
     cj = json.loads(cm[2])
     fields = {f["key"]: f["data"] for f in cj["field_list"]}
+    sizes = {f["key"]: f["size"] for f in cj["field_list"]}
     assert fields["display_location"] == 138
     assert fields["sort_priority"] == 50
+    assert fields["hubapp_uri"] == "pshome:gamehub?titleId=WKKS00001"
+    assert sizes["hubapp_uri"] == len("pshome:gamehub?titleId=WKKS00001")
 
     ic = con.execute(
         "SELECT dispLocation, visible, hubAppUri FROM tbl_iconinfo_0395971800 WHERE titleId='WKKS00001'"
@@ -225,6 +228,157 @@ def verify_fixture_dbs(app_db_path, info_db_path):
         "SELECT val FROM tbl_appinfo WHERE titleId='PPSA21564' AND key='_sort_priority'"
     ).fetchone()[0]
     assert ppsa_sp == 100
+    con2.close()
+
+
+def create_fw5_to_10_fixture_dbs(app_db_path, info_db_path):
+    """Build FW 5.00-10.xx fixture where AppInfoJson uses legacy field_list array
+    (uppercase keys), tbl_iconinfo has emsDeletedFlag, and ConceptInfoJson uses
+    flat JSON."""
+    con = sqlite3.connect(app_db_path)
+    con.executescript(
+        """
+        CREATE TABLE tbl_contentinfo (
+            titleId TEXT PRIMARY KEY,
+            titleName TEXT,
+            dispLocation INT,
+            sortPriority INT,
+            localConceptId TEXT,
+            pprHubAppUri TEXT,
+            AppInfoJson TEXT
+        );
+        CREATE TABLE tbl_conceptmetadata (
+            localConceptId TEXT PRIMARY KEY,
+            dispLocation INT,
+            sortPriority INT,
+            ConceptInfoJson TEXT
+        );
+        CREATE TABLE tbl_iconinfo_0395971800 (
+            titleId TEXT PRIMARY KEY,
+            dispLocation INT,
+            visible INT,
+            emsDeletedFlag INT,
+            hubAppUri TEXT
+        );
+        CREATE TABLE tbl_concepticoninfo_0395971800 (
+            localConceptId TEXT PRIMARY KEY,
+            primaryTitleId TEXT,
+            dispLocation INT,
+            validFlag INT,
+            hubAppUri TEXT
+        );
+        """
+    )
+    fl_app_json = json.dumps(
+        {
+            "field_list": [
+                {"data": 188, "key": "DISPLAYLOCATION", "size": 8, "type": 0},
+                {"data": 100, "key": "_sort_priority", "size": 8, "type": 0},
+                {
+                    "data": "psmediahub:main?titleId=WKKS00001",
+                    "key": "HUBAPP_URI",
+                    "size": 33,
+                    "type": 2,
+                },
+            ]
+        },
+        separators=(",", ":"),
+    )
+    flat_concept_json = json.dumps(
+        {"display_location": 188, "sort_priority": 100},
+        separators=(",", ":"),
+    )
+    con.execute(
+        "INSERT INTO tbl_contentinfo VALUES (?,?,?,?,?,?,?)",
+        (
+            "WKKS00001",
+            "Nano JB",
+            188,
+            100,
+            "cid:local:WKKS00001",
+            "psmediahub:main?titleId=WKKS00001",
+            fl_app_json,
+        ),
+    )
+    con.execute(
+        "INSERT INTO tbl_conceptmetadata VALUES (?,?,?,?)",
+        ("cid:local:WKKS00001", 188, 100, flat_concept_json),
+    )
+    con.execute(
+        "INSERT INTO tbl_iconinfo_0395971800 VALUES (?,?,?,?,?)",
+        ("WKKS00001", 188, 0, 1, "psmediahub:main?titleId=WKKS00001"),
+    )
+    con.execute(
+        "INSERT INTO tbl_concepticoninfo_0395971800 VALUES (?,?,?,?,?)",
+        ("cid:local:WKKS00001", "WKKS00001", 2236, 0, "psmediahub:main?titleId=WKKS00001"),
+    )
+    con.commit()
+    con.close()
+
+    con2 = sqlite3.connect(info_db_path)
+    con2.executescript(
+        """
+        CREATE TABLE tbl_appinfo (titleId TEXT, key TEXT, val);
+        CREATE TABLE tbl_conceptinfo (local_concept_id TEXT, key TEXT, val);
+        """
+    )
+    con2.executemany(
+        "INSERT INTO tbl_appinfo VALUES (?,?,?)",
+        [
+            ("WKKS00001", "DISPLAYLOCATION", 188),
+            ("WKKS00001", "_sort_priority", 100),
+            ("WKKS00001", "HUBAPP_URI", "psmediahub:main?titleId=WKKS00001"),
+        ],
+    )
+    con2.executemany(
+        "INSERT INTO tbl_conceptinfo VALUES (?,?,?)",
+        [
+            ("cid:local:WKKS00001", "display_location", 188),
+            ("cid:local:WKKS00001", "sort_priority", 100),
+            ("cid:local:WKKS00001", "hubapp_uri", "psmediahub:main?titleId=WKKS00001"),
+        ],
+    )
+    con2.commit()
+    con2.close()
+
+
+def verify_fw5_to_10_fixture_dbs(app_db_path, info_db_path):
+    con = sqlite3.connect(app_db_path)
+    row = con.execute(
+        "SELECT dispLocation, sortPriority, pprHubAppUri, AppInfoJson "
+        "FROM tbl_contentinfo WHERE titleId='WKKS00001'"
+    ).fetchone()
+    assert row[:3] == (138, 50, "pshome:gamehub?titleId=WKKS00001"), row[:3]
+    aj = json.loads(row[3])
+    # Must preserve field_list structure without injecting stray top-level flat keys
+    assert set(aj.keys()) == {"field_list"}, aj.keys()
+    fl = {f["key"]: f["data"] for f in aj["field_list"]}
+    fl_sz = {f["key"]: f["size"] for f in aj["field_list"]}
+    assert fl["DISPLAYLOCATION"] == 138
+    assert fl["_sort_priority"] == 50
+    assert fl["HUBAPP_URI"] == "pshome:gamehub?titleId=WKKS00001"
+    assert fl_sz["HUBAPP_URI"] == len("pshome:gamehub?titleId=WKKS00001")
+
+    cm = con.execute(
+        "SELECT dispLocation, sortPriority, ConceptInfoJson "
+        "FROM tbl_conceptmetadata WHERE localConceptId='cid:local:WKKS00001'"
+    ).fetchone()
+    assert cm[:2] == (138, 50), cm[:2]
+    cj = json.loads(cm[2])
+    assert cj == {"display_location": 138, "sort_priority": 50}, cj
+
+    ic = con.execute(
+        "SELECT dispLocation, visible, emsDeletedFlag, hubAppUri "
+        "FROM tbl_iconinfo_0395971800 WHERE titleId='WKKS00001'"
+    ).fetchone()
+    assert ic == (138, 1, 0, "pshome:gamehub?titleId=WKKS00001"), ic
+    con.close()
+
+    con2 = sqlite3.connect(info_db_path)
+    kv = dict(con2.execute("SELECT key, val FROM tbl_appinfo WHERE titleId='WKKS00001'"))
+    assert kv["DISPLAYLOCATION"] == 138
+    assert kv["_sort_priority"] == 50
+    assert kv["HUBAPP_URI"] == "pshome:gamehub?titleId=WKKS00001"
     con2.close()
 
 
@@ -375,6 +529,12 @@ def main():
             subprocess.run([db_bin, legacy_app_db, legacy_info_db], check=True)
             verify_legacy_fixture_dbs(legacy_app_db, legacy_info_db)
 
+            fw5_app_db = os.path.join(tmp, "fw5_app.db")
+            fw5_info_db = os.path.join(tmp, "fw5_appinfo.db")
+            create_fw5_to_10_fixture_dbs(fw5_app_db, fw5_info_db)
+            subprocess.run([db_bin, fw5_app_db, fw5_info_db], check=True)
+            verify_fw5_to_10_fixture_dbs(fw5_app_db, fw5_info_db)
+
             # Also verify missing appinfo.db (early FW without split appinfo.db)
             no_info_app_db = os.path.join(tmp, "no_info_app.db")
             create_legacy_fixture_dbs(no_info_app_db, os.path.join(tmp, "unused.db"))
@@ -385,7 +545,7 @@ def main():
             ).fetchone() == (138, 50)
             con_ni.close()
 
-            print("Home placement checks passed: pure helpers + live SQLite app.db/appinfo.db fixtures (FW 11.60 + legacy schemas).")
+            print("Home placement checks passed: pure helpers + live SQLite app.db/appinfo.db fixtures (FW 11.60 + FW 5-10 field_list + legacy schemas).")
         else:
             print("Home placement checks passed: pure helpers (SQLite amalgamation not cached).")
 

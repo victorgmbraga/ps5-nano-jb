@@ -21,6 +21,12 @@
 #define WKAL_REGMGR_KEY_NET_SECONDARY_DNS(slot) \
     WKAL_REGMGR_ENT_NUM((slot), 10U, 65536U, 339494922U, 340150282U)
 
+/* Legacy single-profile NET_IP_* keys (from ps5-payload-dev/regdump), used as a
+ * fallback only if NET_COMMON_current_profile is unavailable or 0. */
+#define WKAL_REGMGR_KEY_NET_IP_DNS_FLAG      336856064L
+#define WKAL_REGMGR_KEY_NET_IP_PRIMARY_DNS   336856320L
+#define WKAL_REGMGR_KEY_NET_IP_SECONDARY_DNS 336856576L
+
 #define WKAL_LOCAL_DNS_ERR       (-1)
 #define WKAL_LOCAL_DNS_UNCHANGED 0
 #define WKAL_LOCAL_DNS_APPLIED   1

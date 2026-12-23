@@ -15,6 +15,10 @@ typedef struct {
     int dns_flag[11];
     char pdns[11][16];
     char sdns[11][16];
+    int legacy_net_ip_enabled;
+    int legacy_dns_flag;
+    char legacy_pdns[16];
+    char legacy_sdns[16];
     int set_int_rc;
     int set_str_rc;
     int set_int_calls;
@@ -52,6 +56,11 @@ static int mock_reg_get_int(long key, int *val) {
         *val = g.current_profile;
         return 0;
     }
+    if (key == WKAL_REGMGR_KEY_NET_IP_DNS_FLAG) {
+        if (!g.legacy_net_ip_enabled) return -1;
+        *val = g.legacy_dns_flag;
+        return 0;
+    }
     int slot = find_slot_for_key(key, 339494920L);
     assert(slot >= 1 && slot <= 10);
     *val = g.dns_flag[slot];
@@ -63,6 +72,11 @@ static int mock_reg_set_int(long key, int val) {
     g.last_set_int_key = key;
     g.last_set_int_val = val;
     if (g.set_int_rc != 0) return g.set_int_rc;
+    if (key == WKAL_REGMGR_KEY_NET_IP_DNS_FLAG) {
+        assert(g.legacy_net_ip_enabled);
+        g.legacy_dns_flag = val;
+        return 0;
+    }
     int slot = find_slot_for_key(key, 339494920L);
     assert(slot >= 1 && slot <= 10);
     g.dns_flag[slot] = val;
@@ -71,6 +85,16 @@ static int mock_reg_set_int(long key, int val) {
 
 static int mock_reg_get_str(long key, char *val, int size) {
     assert(size == 16);
+    if (key == WKAL_REGMGR_KEY_NET_IP_PRIMARY_DNS) {
+        if (!g.legacy_net_ip_enabled) return -1;
+        memcpy(val, g.legacy_pdns, 16);
+        return 0;
+    }
+    if (key == WKAL_REGMGR_KEY_NET_IP_SECONDARY_DNS) {
+        if (!g.legacy_net_ip_enabled) return -1;
+        memcpy(val, g.legacy_sdns, 16);
+        return 0;
+    }
     int slot = find_slot_for_key(key, 339494921L);
     if (slot >= 1) {
         memcpy(val, g.pdns[slot], 16);
@@ -86,6 +110,16 @@ static int mock_reg_set_str(long key, const char *val, int size) {
     assert(size == 16);
     g.set_str_calls++;
     if (g.set_str_rc != 0) return g.set_str_rc;
+    if (key == WKAL_REGMGR_KEY_NET_IP_PRIMARY_DNS) {
+        assert(g.legacy_net_ip_enabled);
+        memcpy(g.legacy_pdns, val, 16);
+        return 0;
+    }
+    if (key == WKAL_REGMGR_KEY_NET_IP_SECONDARY_DNS) {
+        assert(g.legacy_net_ip_enabled);
+        memcpy(g.legacy_sdns, val, 16);
+        return 0;
+    }
     int slot = find_slot_for_key(key, 339494921L);
     if (slot >= 1) {
         memcpy(g.pdns[slot], val, 16);
@@ -277,6 +311,34 @@ int main(void) {
     assert(rc == WKAL_LOCAL_DNS_PARTIAL);
     assert(res.regmgr_status == WKAL_LOCAL_DNS_APPLIED);
     assert(res.kernel_status == WKAL_LOCAL_DNS_ERR);
+
+    /* 11. Fallback to legacy NET_IP_* keys when NET_COMMON_current_profile is
+     *     missing or 0. */
+    reset_mock();
+    g.current_profile_rc = -2;
+    g.legacy_net_ip_enabled = 1;
+    g.legacy_dns_flag = 0;
+    strcpy(g.legacy_pdns, "147.224.218.57");
+    strcpy(g.legacy_sdns, "8.8.8.8");
+    g.kernel_dns[0] = ext_dns;
+    g.kernel_dns_count = 1;
+
+    rc = wkal_local_dns_apply_with_ops(&mock_ops, &res);
+    assert(rc == WKAL_LOCAL_DNS_APPLIED);
+    assert(res.slot == 0);
+    assert(res.regmgr_status == WKAL_LOCAL_DNS_APPLIED);
+    assert(res.kernel_status == WKAL_LOCAL_DNS_APPLIED);
+    assert(g.legacy_dns_flag == 1);
+    assert(strcmp(g.legacy_pdns, "127.0.0.1") == 0);
+    assert(strcmp(g.legacy_sdns, "") == 0);
+
+    /* Re-applying on legacy NET_IP_* is an idempotent no-op. */
+    g.set_int_calls = 0;
+    g.set_str_calls = 0;
+    g.kernel_set_calls = 0;
+    rc = wkal_local_dns_apply_with_ops(&mock_ops, &res);
+    assert(rc == WKAL_LOCAL_DNS_UNCHANGED);
+    assert(g.set_int_calls == 0 && g.set_str_calls == 0 && g.kernel_set_calls == 0);
 
     puts("local_dns host unit tests passed.");
     return 0;

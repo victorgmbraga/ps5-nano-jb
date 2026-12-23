@@ -23,6 +23,7 @@ int wkal_hp_validate_title_id(const char *title_id);
 int wkal_hp_concept_disp_location(int disp_location);
 int wkal_hp_is_safe_table_suffix(const char *suffix);
 char *wkal_hp_patch_field_list_int(const char *json, const char *key, int new_val);
+char *wkal_hp_patch_field_list_str(const char *json, const char *key, const char *new_val);
 
 #ifndef WKAL_HOME_PLACEMENT_NO_SQLITE
 /* Apply placement against arbitrary DB paths (used by host tests). */

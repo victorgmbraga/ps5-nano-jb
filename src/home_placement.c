@@ -76,19 +76,21 @@ int wkal_hp_is_safe_table_suffix(const char *suffix) {
     return len >= 1 && len <= 20;
 }
 
-char *wkal_hp_patch_field_list_int(const char *json, const char *key, int new_val) {
+static int hp_find_field_list_object(const char *json, const char *key,
+                                     const char **out_obj_start,
+                                     const char **out_obj_end) {
     if (!json || !key || !key[0]) {
-        return NULL;
+        return 0;
     }
     size_t key_len = strlen(key);
     if (key_len > 64) {
-        return NULL;
+        return 0;
     }
 
     char needle[96];
     int nlen = snprintf(needle, sizeof(needle), "\"key\":\"%s\"", key);
     if (nlen <= 0 || (size_t)nlen >= sizeof(needle)) {
-        return NULL;
+        return 0;
     }
 
     const char *hit = strstr(json, needle);
@@ -108,7 +110,7 @@ char *wkal_hp_patch_field_list_int(const char *json, const char *key, int new_va
             scan += 5;
         }
         if (!hit) {
-            return NULL;
+            return 0;
         }
     }
 
@@ -118,18 +120,27 @@ char *wkal_hp_patch_field_list_int(const char *json, const char *key, int new_va
         obj_start--;
     }
     if (*obj_start != '{') {
-        return NULL;
+        return 0;
     }
     const char *obj_end = strchr(hit, '}');
     if (!obj_end) {
-        return NULL;
+        return 0;
     }
+    *out_obj_start = obj_start;
+    *out_obj_end = obj_end;
+    return 1;
+}
 
-    const char *data_key = strstr(obj_start, "\"data\"");
-    if (!data_key || data_key >= obj_end) {
+static char *hp_patch_int_member_in_obj(const char *json,
+                                        const char *obj_start,
+                                        const char *obj_end,
+                                        const char *member_quoted,
+                                        int new_val) {
+    const char *mkey = strstr(obj_start, member_quoted);
+    if (!mkey || mkey >= obj_end) {
         return NULL;
     }
-    const char *p = data_key + 6;
+    const char *p = mkey + strlen(member_quoted);
     while (p < obj_end && (*p == ' ' || *p == '\t')) {
         p++;
     }
@@ -169,6 +180,88 @@ char *wkal_hp_patch_field_list_int(const char *json, const char *key, int new_va
     memcpy(out, json, prefix_len);
     memcpy(out + prefix_len, num_buf, (size_t)num_len);
     memcpy(out + prefix_len + (size_t)num_len, val_end, suffix_len + 1);
+    return out;
+}
+
+char *wkal_hp_patch_field_list_int(const char *json, const char *key, int new_val) {
+    const char *obj_start = NULL;
+    const char *obj_end = NULL;
+    if (!hp_find_field_list_object(json, key, &obj_start, &obj_end)) {
+        return NULL;
+    }
+    return hp_patch_int_member_in_obj(json, obj_start, obj_end, "\"data\"", new_val);
+}
+
+char *wkal_hp_patch_field_list_str(const char *json, const char *key, const char *new_val) {
+    if (!new_val) {
+        return NULL;
+    }
+    size_t new_len = 0;
+    for (const char *s = new_val; *s; s++, new_len++) {
+        unsigned char c = (unsigned char)*s;
+        if (c < 0x20u || c == '"' || c == '\\') {
+            return NULL;
+        }
+    }
+    const char *obj_start = NULL;
+    const char *obj_end = NULL;
+    if (!hp_find_field_list_object(json, key, &obj_start, &obj_end)) {
+        return NULL;
+    }
+
+    const char *data_key = strstr(obj_start, "\"data\"");
+    if (!data_key || data_key >= obj_end) {
+        return NULL;
+    }
+    const char *p = data_key + 6;
+    while (p < obj_end && (*p == ' ' || *p == '\t')) {
+        p++;
+    }
+    if (p >= obj_end || *p != ':') {
+        return NULL;
+    }
+    p++;
+    while (p < obj_end && (*p == ' ' || *p == '\t')) {
+        p++;
+    }
+    if (p >= obj_end || *p != '"') {
+        return NULL;
+    }
+    const char *val_start = p + 1;
+    const char *q = val_start;
+    while (q < obj_end && *q != '"') {
+        if (*q == '\\' && q + 1 < obj_end) {
+            q += 2;
+        } else {
+            q++;
+        }
+    }
+    if (q >= obj_end || *q != '"') {
+        return NULL;
+    }
+    const char *val_end = q;
+
+    size_t prefix_len = (size_t)(val_start - json);
+    size_t suffix_len = strlen(val_end);
+    char *out = malloc(prefix_len + new_len + suffix_len + 1);
+    if (!out) {
+        return NULL;
+    }
+    memcpy(out, json, prefix_len);
+    memcpy(out + prefix_len, new_val, new_len);
+    memcpy(out + prefix_len + new_len, val_end, suffix_len + 1);
+
+    /* Keep field_list's "size" metadata synchronized with the new string length. */
+    const char *new_obj_start = NULL;
+    const char *new_obj_end = NULL;
+    if (hp_find_field_list_object(out, key, &new_obj_start, &new_obj_end)) {
+        char *sized = hp_patch_int_member_in_obj(
+            out, new_obj_start, new_obj_end, "\"size\"", (int)new_len);
+        if (sized) {
+            free(out);
+            out = sized;
+        }
+    }
     return out;
 }
 
@@ -257,6 +350,7 @@ struct hp_user_schema {
     char uid[32];
     int icon_has_disp;
     int icon_has_visible;
+    int icon_has_ems_deleted;
     int icon_has_hub;
 
     int has_cicon_tbl;
@@ -377,9 +471,10 @@ static int hp_collect_user_schemas(sqlite3 *app_db,
         if (!hp_column_exists(app_db, name, "titleId")) {
             continue;
         }
-        u->icon_has_disp    = hp_column_exists(app_db, name, "dispLocation");
-        u->icon_has_visible = hp_column_exists(app_db, name, "visible");
-        u->icon_has_hub     = hp_column_exists(app_db, name, "hubAppUri");
+        u->icon_has_disp        = hp_column_exists(app_db, name, "dispLocation");
+        u->icon_has_visible     = hp_column_exists(app_db, name, "visible");
+        u->icon_has_ems_deleted = hp_column_exists(app_db, name, "emsDeletedFlag");
+        u->icon_has_hub         = hp_column_exists(app_db, name, "hubAppUri");
 
         char cicon_tbl[64];
         snprintf(cicon_tbl, sizeof(cicon_tbl), "tbl_concepticoninfo_%s", suffix);
@@ -570,6 +665,48 @@ static char *hp_format_cicon_where(const struct hp_user_schema *u,
     return sqlite3_mprintf("localConceptId = %Q", cid);
 }
 
+static char *hp_patch_field_list_bundle(const char *json,
+                                        int disp_location,
+                                        int sort_priority,
+                                        const char *desired_hub) {
+    if (!json || strstr(json, "\"field_list\"") == NULL) {
+        return NULL;
+    }
+    char *cur = (char *)json;
+    char *tmp = NULL;
+    if (disp_location > 0) {
+        tmp = wkal_hp_patch_field_list_int(cur, "display_location", disp_location);
+        if (!tmp) {
+            tmp = wkal_hp_patch_field_list_int(cur, "DISPLAYLOCATION", disp_location);
+        }
+        if (tmp) {
+            if (cur != json) free(cur);
+            cur = tmp;
+        }
+    }
+    if (sort_priority > 0) {
+        tmp = wkal_hp_patch_field_list_int(cur, "sort_priority", sort_priority);
+        if (!tmp) {
+            tmp = wkal_hp_patch_field_list_int(cur, "_sort_priority", sort_priority);
+        }
+        if (tmp) {
+            if (cur != json) free(cur);
+            cur = tmp;
+        }
+    }
+    if (desired_hub && desired_hub[0]) {
+        tmp = wkal_hp_patch_field_list_str(cur, "hubapp_uri", desired_hub);
+        if (!tmp) {
+            tmp = wkal_hp_patch_field_list_str(cur, "HUBAPP_URI", desired_hub);
+        }
+        if (tmp) {
+            if (cur != json) free(cur);
+            cur = tmp;
+        }
+    }
+    return (cur != json) ? cur : NULL;
+}
+
 int wkal_home_placement_apply_paths(const char *app_db_path,
                                     const char *appinfo_db_path,
                                     const char *title_id,
@@ -589,6 +726,8 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
     sqlite3 *app_db = NULL;
     sqlite3 *info_db = NULL;
     char *hub_uri = NULL;
+    char *ajson = NULL;
+    char *patched_ajson = NULL;
     char *cjson = NULL;
     char *patched_cjson = NULL;
     int rc = WKAL_HP_ERR_DB;
@@ -666,7 +805,32 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
         update_hub = 1;
     }
 
-    /* Read and patch ConceptInfoJson if present in this firmware's schema. */
+    /* Read and detect schema of AppInfoJson (legacy FW 5.xx-10.xx field_list
+     * vs modern FW 11.xx-13.60 flat JSON) and ConceptInfoJson. */
+    int app_json_is_fl = 0;
+    if (app_sc.has_content_json) {
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(app_db,
+                "SELECT AppInfoJson FROM tbl_contentinfo WHERE titleId = ?;",
+                -1, &st, NULL) == SQLITE_OK) {
+            sqlite3_bind_text(st, 1, title_id, -1, SQLITE_STATIC);
+            if (sqlite3_step(st) == SQLITE_ROW) {
+                const char *s = (const char *)sqlite3_column_text(st, 0);
+                if (s) {
+                    ajson = strdup(s);
+                }
+            }
+            sqlite3_finalize(st);
+        }
+        if (ajson && strstr(ajson, "\"field_list\"") != NULL) {
+            app_json_is_fl = 1;
+            patched_ajson = hp_patch_field_list_bundle(
+                ajson, disp_location, sort_priority,
+                update_hub ? desired_hub : NULL);
+        }
+    }
+
+    int concept_json_is_fl = 0;
     if (app_sc.has_concept_tbl && app_sc.has_concept_json) {
         sqlite3_stmt *st = NULL;
         if (sqlite3_prepare_v2(app_db,
@@ -681,26 +845,11 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
             }
             sqlite3_finalize(st);
         }
-    }
-    if (cjson) {
-        char *cur = cjson;
-        char *tmp = NULL;
-        if (disp_location > 0) {
-            tmp = wkal_hp_patch_field_list_int(cur, "display_location", disp_location);
-            if (tmp) {
-                if (cur != cjson) free(cur);
-                cur = tmp;
-            }
-        }
-        if (sort_priority > 0) {
-            tmp = wkal_hp_patch_field_list_int(cur, "sort_priority", sort_priority);
-            if (tmp) {
-                if (cur != cjson) free(cur);
-                cur = tmp;
-            }
-        }
-        if (cur != cjson) {
-            patched_cjson = cur;
+        if (cjson && strstr(cjson, "\"field_list\"") != NULL) {
+            concept_json_is_fl = 1;
+            patched_cjson = hp_patch_field_list_bundle(
+                cjson, disp_location, sort_priority,
+                update_hub ? desired_hub : NULL);
         }
     }
 
@@ -711,10 +860,11 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
 
     if (disp_location > 0) {
         if (app_sc.has_content_disp) {
-            char *q = app_sc.has_content_json
+            char *q = (app_sc.has_content_json && !app_json_is_fl)
                 ? sqlite3_mprintf(
                     "UPDATE tbl_contentinfo SET dispLocation = %d, "
                     "AppInfoJson = CASE WHEN json_valid(AppInfoJson) "
+                    "AND instr(AppInfoJson, '\"field_list\"') = 0 "
                     "THEN json_set(AppInfoJson, '$.DISPLAYLOCATION', %d) ELSE AppInfoJson END "
                     "WHERE titleId = %Q;",
                     disp_location, disp_location, title_id)
@@ -727,10 +877,11 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
         }
 
         if (update_hub && app_sc.has_content_hub) {
-            char *q = app_sc.has_content_json
+            char *q = (app_sc.has_content_json && !app_json_is_fl)
                 ? sqlite3_mprintf(
                     "UPDATE tbl_contentinfo SET pprHubAppUri = %Q, "
                     "AppInfoJson = CASE WHEN json_valid(AppInfoJson) "
+                    "AND instr(AppInfoJson, '\"field_list\"') = 0 "
                     "THEN json_set(AppInfoJson, '$.HUBAPP_URI', %Q) ELSE AppInfoJson END "
                     "WHERE titleId = %Q;",
                     desired_hub, desired_hub, title_id)
@@ -743,9 +894,18 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
         }
 
         if (app_sc.has_concept_tbl && app_sc.has_concept_disp) {
-            char *q = sqlite3_mprintf(
-                "UPDATE tbl_conceptmetadata SET dispLocation = %d WHERE localConceptId = %Q;",
-                disp_location, cid);
+            char *q = (app_sc.has_concept_json && !concept_json_is_fl && cjson && cjson[0] &&
+                       strcmp(cjson, "{}") != 0)
+                ? sqlite3_mprintf(
+                    "UPDATE tbl_conceptmetadata SET dispLocation = %d, "
+                    "ConceptInfoJson = CASE WHEN json_valid(ConceptInfoJson) "
+                    "AND instr(ConceptInfoJson, '\"field_list\"') = 0 "
+                    "THEN json_set(ConceptInfoJson, '$.display_location', %d) ELSE ConceptInfoJson END "
+                    "WHERE localConceptId = %Q;",
+                    disp_location, disp_location, cid)
+                : sqlite3_mprintf(
+                    "UPDATE tbl_conceptmetadata SET dispLocation = %d WHERE localConceptId = %Q;",
+                    disp_location, cid);
             int r = q ? hp_exec(app_db, q) : -1;
             sqlite3_free(q);
             if (r != 0) { hp_exec(app_db, "ROLLBACK;"); goto out; }
@@ -754,13 +914,20 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
         for (int i = 0; i < n_uids; i++) {
             const struct hp_user_schema *u = &users[i];
             if (u->icon_has_disp) {
-                char *q = u->icon_has_visible
-                    ? sqlite3_mprintf(
+                char *q = NULL;
+                if (u->icon_has_visible && u->icon_has_ems_deleted) {
+                    q = sqlite3_mprintf(
+                        "UPDATE tbl_iconinfo_%s SET dispLocation = %d, visible = 1, emsDeletedFlag = 0 WHERE titleId = %Q;",
+                        u->uid, disp_location, title_id);
+                } else if (u->icon_has_visible) {
+                    q = sqlite3_mprintf(
                         "UPDATE tbl_iconinfo_%s SET dispLocation = %d, visible = 1 WHERE titleId = %Q;",
-                        u->uid, disp_location, title_id)
-                    : sqlite3_mprintf(
+                        u->uid, disp_location, title_id);
+                } else {
+                    q = sqlite3_mprintf(
                         "UPDATE tbl_iconinfo_%s SET dispLocation = %d WHERE titleId = %Q;",
                         u->uid, disp_location, title_id);
+                }
                 int r = q ? hp_exec(app_db, q) : -1;
                 sqlite3_free(q);
                 if (r != 0) { hp_exec(app_db, "ROLLBACK;"); goto out; }
@@ -811,10 +978,11 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
 
     if (sort_priority > 0) {
         if (app_sc.has_content_sort) {
-            char *q = app_sc.has_content_json
+            char *q = (app_sc.has_content_json && !app_json_is_fl)
                 ? sqlite3_mprintf(
                     "UPDATE tbl_contentinfo SET sortPriority = %d, "
                     "AppInfoJson = CASE WHEN json_valid(AppInfoJson) "
+                    "AND instr(AppInfoJson, '\"field_list\"') = 0 "
                     "THEN json_set(AppInfoJson, '$._sort_priority', %d) ELSE AppInfoJson END "
                     "WHERE titleId = %Q;",
                     sort_priority, sort_priority, title_id)
@@ -827,13 +995,31 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
         }
 
         if (app_sc.has_concept_tbl && app_sc.has_concept_sort) {
-            char *q = sqlite3_mprintf(
-                "UPDATE tbl_conceptmetadata SET sortPriority = %d WHERE localConceptId = %Q;",
-                sort_priority, cid);
+            char *q = (app_sc.has_concept_json && !concept_json_is_fl && cjson && cjson[0] &&
+                       strcmp(cjson, "{}") != 0)
+                ? sqlite3_mprintf(
+                    "UPDATE tbl_conceptmetadata SET sortPriority = %d, "
+                    "ConceptInfoJson = CASE WHEN json_valid(ConceptInfoJson) "
+                    "AND instr(ConceptInfoJson, '\"field_list\"') = 0 "
+                    "THEN json_set(ConceptInfoJson, '$.sort_priority', %d) ELSE ConceptInfoJson END "
+                    "WHERE localConceptId = %Q;",
+                    sort_priority, sort_priority, cid)
+                : sqlite3_mprintf(
+                    "UPDATE tbl_conceptmetadata SET sortPriority = %d WHERE localConceptId = %Q;",
+                    sort_priority, cid);
             int r = q ? hp_exec(app_db, q) : -1;
             sqlite3_free(q);
             if (r != 0) { hp_exec(app_db, "ROLLBACK;"); goto out; }
         }
+    }
+
+    if (patched_ajson && app_sc.has_content_json) {
+        char *q = sqlite3_mprintf(
+            "UPDATE tbl_contentinfo SET AppInfoJson = %Q WHERE titleId = %Q;",
+            patched_ajson, title_id);
+        int r = q ? hp_exec(app_db, q) : -1;
+        sqlite3_free(q);
+        if (r != 0) { hp_exec(app_db, "ROLLBACK;"); goto out; }
     }
 
     if (patched_cjson && app_sc.has_concept_tbl && app_sc.has_concept_json) {
@@ -920,6 +1106,8 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
 
 out:
     free(hub_uri);
+    free(ajson);
+    free(patched_ajson);
     free(cjson);
     free(patched_cjson);
     if (info_db) {

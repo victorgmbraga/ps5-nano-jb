@@ -73,9 +73,20 @@ static void test_pure_helpers(void) {
     assert(p3 != NULL);
     assert(strstr(p3, "\"data\" : 50, \"key\" : \"sort_priority\"") != NULL);
 
+    /* String patching updates both "data" and "size" inside field_list */
+    char *p4 = wkal_hp_patch_field_list_str(cjson, "hubapp_uri", "pshome:gamehub?titleId=WKKS00001");
+    assert(p4 != NULL);
+    assert(strstr(p4, "{\"data\":\"pshome:gamehub?titleId=WKKS00001\",\"key\":\"hubapp_uri\",\"size\":32,\"type\":2}") != NULL);
+    /* Reject JSON-breaking quotes/backslashes or integer fields */
+    assert(wkal_hp_patch_field_list_str(cjson, "hubapp_uri", "bad\"quote") == NULL);
+    assert(wkal_hp_patch_field_list_str(cjson, "hubapp_uri", "bad\\slash") == NULL);
+    assert(wkal_hp_patch_field_list_str(cjson, "display_location", "138") == NULL);
+    assert(wkal_hp_patch_field_list_str(cjson, "missing_key", "ok") == NULL);
+
     free(p1);
     free(p2);
     free(p3);
+    free(p4);
 }
 
 int main(int argc, char **argv) {
