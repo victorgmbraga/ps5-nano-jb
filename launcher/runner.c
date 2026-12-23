@@ -103,7 +103,7 @@ static void wait_for_browser_settle(void) {
   const int is_lightweight =
       (WKAL_RUNNER_PAYLOAD_COUNT == 1 &&
        strcmp(WKAL_PAYLOAD_PROCESS_NAME, "elfldr-boot.elf") == 0);
-  const int max_polls = is_lightweight ? 5 : 25; /* 0.5 s vs up to 2.5 s */
+  const int max_polls = is_lightweight ? 5 : 40; /* 0.5 s vs up to 4.0 s */
   int browser_exited = 0;
 
   for (int i = 0; i < max_polls; i++) {
@@ -114,9 +114,12 @@ static void wait_for_browser_settle(void) {
     usleep(100000);
   }
 
-  if (browser_exited && !is_lightweight) {
-    /* Let kernel finish reclaiming freed WebKit pages. */
-    usleep(500000);
+  if (!is_lightweight) {
+    /* Let the kernel finish reclaiming and coalescing freed WebKit/Wobkot
+     * pages before kstuff-ng attempts its 4 MiB M_NOWAIT allocations at
+     * core_main.c:125. Wait a full 2.0 s after exit (or 1.0 s if WebKit
+     * stayed suspended after max_polls). */
+    ps5_sleep_ms(browser_exited ? 2000u : 1000u);
   }
 }
 

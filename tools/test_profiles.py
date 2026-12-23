@@ -51,7 +51,7 @@ def main():
     require(default["hide_after_launch"] is True, "nano-jb must enable hide_after_launch")
     require(default["configure_local_dns"] is True, "nano-jb must enable configure_local_dns")
     require(len(default["payloads"]) == 3, f"expected 3 payloads, got {len(default['payloads'])}")
-    require(default["payloads"][0]["process_name"] == "kstuff.elf" and default["payloads"][0]["delay_after_ms"] == 1500,
+    require(default["payloads"][0]["process_name"] == "kstuff.elf" and default["payloads"][0]["delay_after_ms"] == 5000,
             "unexpected kstuff-ng step in nano-jb")
     require(
         default["payloads"][1]["repo"] == "drakmor/ShadowMountPlus"

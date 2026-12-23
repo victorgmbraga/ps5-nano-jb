@@ -31,7 +31,7 @@
       "deduplicate": true,
       "retry_on_early_exit": true,
       "verify_ms": 1500,
-      "delay_after_ms": 1500,
+      "delay_after_ms": 5000,
       "required": true
     },
     {
