@@ -27,6 +27,18 @@ static int ui_launch_calls = 0;
 static int ui_launch_ret = 0;
 static char last_uri[256];
 static TestUriParam last_param;
+static unsigned int sleep_calls = 0;
+static unsigned int sleep_total_ms = 0;
+static int clear_browser_after_sleeps = -1;
+
+void wkal_test_sleep_ms(unsigned int ms) {
+    sleep_calls++;
+    sleep_total_ms += ms;
+    if (clear_browser_after_sleeps >= 0 &&
+        (int)sleep_calls >= clear_browser_after_sleeps) {
+        fake_proc_count = 1; /* keep only SceRedisServer */
+    }
+}
 
 static int fake_shell_ui_init(void) {
     ui_init_calls++;
@@ -111,6 +123,9 @@ static void reset_state(void) {
     ui_launch_ret = 0;
     last_uri[0] = '\0';
     memset(&last_param, 0, sizeof(last_param));
+    sleep_calls = 0;
+    sleep_total_ms = 0;
+    clear_browser_after_sleeps = -1;
 }
 
 static void add_proc(int structsize, const char *comm) {
@@ -161,6 +176,30 @@ int main(void) {
     add_proc(0, "SceNKWebProcess");
     assert(wkal_close_browser() == 0);
     assert(ui_launch_calls == 0);
+
+    /* 6. wkal_wait_browser_closed returns immediately when browser is absent. */
+    reset_state();
+    add_proc((int)sizeof(struct kinfo_proc), "SceRedisServer");
+    assert(wkal_browser_is_running() == 0);
+    assert(wkal_wait_browser_closed(1000u) == 1);
+    assert(sleep_calls == 0);
+
+    /* 7. wkal_wait_browser_closed polls until SceNKWebProcess exits. */
+    reset_state();
+    add_proc((int)sizeof(struct kinfo_proc), "SceRedisServer");
+    add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
+    clear_browser_after_sleeps = 3;
+    assert(wkal_browser_is_running() == 1);
+    assert(wkal_wait_browser_closed(1000u) == 1);
+    assert(sleep_calls == 3);
+    assert(sleep_total_ms == 300u);
+
+    /* 8. wkal_wait_browser_closed times out cleanly if browser stays alive. */
+    reset_state();
+    add_proc((int)sizeof(struct kinfo_proc), "SceRedisServer");
+    add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
+    assert(wkal_wait_browser_closed(350u) == 0);
+    assert(sleep_total_ms == 350u);
 
     return 0;
 }

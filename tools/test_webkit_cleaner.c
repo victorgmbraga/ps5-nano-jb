@@ -1,5 +1,4 @@
 #include <assert.h>
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,188 +6,202 @@
 #include <unistd.h>
 
 #include "installer_support.h"
+#include "webkit_cleaner.h"
+#include "webkit_cleaner_origin.h"
 
-static const char *test_root;
+static int fg_user_rc = 0;
+static int fg_user_uid = 42; /* 0x0000002a */
 
-static const char *mapped(const char *path, char *buf, size_t size) {
-    if (strcmp(path, "/user") != 0 && strncmp(path, "/user/", 6) != 0)
-        return path;
-    int len = snprintf(buf, size, "%s%s", test_root, path);
-    assert(len > 0 && (size_t)len < size);
-    return buf;
-}
-
-int __real_lstat(const char *, struct stat *);
-DIR *__real_opendir(const char *);
-int __real_unlink(const char *);
-int __real_rmdir(const char *);
-
-int __wrap_lstat(const char *path, struct stat *st) {
-    char buf[2048];
-    return __real_lstat(mapped(path, buf, sizeof(buf)), st);
-}
-
-DIR *__wrap_opendir(const char *path) {
-    char buf[2048];
-    return __real_opendir(mapped(path, buf, sizeof(buf)));
-}
-
-int __wrap_unlink(const char *path) {
-    char buf[2048];
-    return __real_unlink(mapped(path, buf, sizeof(buf)));
-}
-
-int __wrap_rmdir(const char *path) {
-    char buf[2048];
-    return __real_rmdir(mapped(path, buf, sizeof(buf)));
-}
-
-/* Native helpers called by webkit_cleaner.c. */
 void installer_log(const char *fmt, ...) {
     (void)fmt;
 }
 
 int sceUserServiceGetForegroundUser(int *uid) {
-    *uid = 42; /* 0x2a */
-    return 0;
+    *uid = fg_user_uid;
+    return fg_user_rc;
 }
 
-static void mkpath(char *out, size_t size, const char *relative) {
-    int len = snprintf(out, size, "%s%s", test_root, relative);
+static void mkpath(char *out, size_t size, const char *root, const char *rel) {
+    int len = snprintf(out, size, "%s%s", root, rel);
     assert(len > 0 && (size_t)len < size);
 }
 
-static void make_dir(const char *relative) {
-    char path[2048];
-    mkpath(path, sizeof(path), relative);
-    assert(mkdir(path, 0755) == 0);
-}
-
-static void make_file(const char *relative, const char *content) {
-    char path[2048];
-    mkpath(path, sizeof(path), relative);
-    FILE *file = fopen(path, "wb");
-    assert(file != NULL);
-    assert(fwrite(content, 1, strlen(content), file) == strlen(content));
-    assert(fclose(file) == 0);
-}
-
-static int exists(const char *relative) {
+static int path_exists(const char *path) {
     struct stat st;
-    return lstat(relative, &st) == 0;
+    return lstat(path, &st) == 0;
 }
 
-static int is_symlink(const char *relative) {
+static int path_is_symlink(const char *path) {
     struct stat st;
-    return lstat(relative, &st) == 0 && S_ISLNK(st.st_mode);
+    return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
 }
 
-static void assert_content(const char *relative, const char *expected) {
-    char path[2048];
-    mkpath(path, sizeof(path), relative);
+static void assert_file_content(const char *path, const char *expected) {
+    FILE *f = fopen(path, "rb");
+    assert(f != NULL);
     char buf[128];
-    FILE *file = fopen(path, "rb");
-    assert(file != NULL);
-    size_t len = fread(buf, 1, sizeof(buf), file);
-    assert(fclose(file) == 0);
-    assert(len == strlen(expected));
-    assert(memcmp(buf, expected, len) == 0);
-}
-
-static void make_deep_tree(void) {
-    char path[2048] = "/user/home/0000002a/webkit/shell";
-    char component[200];
-    memset(component, 'd', sizeof(component) - 1);
-    component[sizeof(component) - 1] = '\0';
-
-    for (int i = 0; i < 3; i++) {
-        size_t used = strlen(path);
-        int len = snprintf(path + used, sizeof(path) - used, "/%s", component);
-        assert(len > 0 && (size_t)len < sizeof(path) - used);
-        make_dir(path);
-    }
-
-    size_t used = strlen(path);
-    int len = snprintf(path + used, sizeof(path) - used, "/cache");
-    assert(len > 0 && (size_t)len < sizeof(path) - used);
-    make_file(path, "deep");
-    assert(strlen(path) > 512); /* The old 512-byte helper truncated this. */
+    size_t n = fread(buf, 1, sizeof(buf), f);
+    assert(fclose(f) == 0);
+    assert(n == strlen(expected));
+    assert(memcmp(buf, expected, n) == 0);
 }
 
 int main(int argc, char **argv) {
     assert(argc == 2);
-    test_root = argv[1];
+    const char *root = argv[1];
 
-    make_dir("/user");
-    make_dir("/user/home");
-    make_dir("/user/home/0000002a");
-    make_dir("/user/home/0000002a/webkit");
-    make_dir("/user/home/0000002a/webkit/shell");
-    make_dir("/user/home/0000002a/webkit/shell/nested");
-    make_file("/user/home/0000002a/webkit/shell/nested/cache", "cached");
-    make_dir("/user/home/0000002b");
-    make_file("/user/home/0000002b/keep", "other user");
-    make_deep_tree();
+    char shell_2a[1024];
+    char ext_18185[1024];
+    char ext_18191[1024];
+    char cookies_2a[1024];
+    char obs_2a[1024];
+    char keep_2b[1024];
 
-    /* A symlink inside the shell must be removed, not followed. */
-    char link_path[2048];
-    mkpath(link_path, sizeof(link_path),
-           "/user/home/0000002a/webkit/shell/outside");
-    assert(symlink("/user/home/0000002b", link_path) == 0);
+    mkpath(shell_2a, sizeof(shell_2a), root, "/user/home/0000002a/webkit/shell");
+    mkpath(ext_18185, sizeof(ext_18185), root, "/user/home/0000002a/webkit/shell/appcache/ext_18185.bin");
+    mkpath(ext_18191, sizeof(ext_18191), root, "/user/home/0000002a/webkit/shell/appcache/ext_18191.bin");
+    mkpath(cookies_2a, sizeof(cookies_2a), root, "/user/home/0000002a/webkit/shell/NKCookie.jar.db");
+    mkpath(obs_2a, sizeof(obs_2a), root, "/user/home/0000002a/webkit/shell/resourceloadstatistics/observations.db");
+    mkpath(keep_2b, sizeof(keep_2b), root, "/user/home/0000002b/keep");
 
-    assert(installer_clear_webkit_data() == 0);
-    assert(exists("/user/home/0000002a/webkit/shell"));
-    assert(!exists("/user/home/0000002a/webkit/shell/nested"));
-    assert(!exists("/user/home/0000002a/webkit/shell/outside"));
-    assert(!is_symlink("/user/home/0000002a/webkit/shell/outside"));
-    assert(exists("/user/home/0000002b/keep"));
-    assert_content("/user/home/0000002b/keep", "other user");
-
-    /* An over-long path (>= 1024 bytes) must be rejected without truncation. */
+    /* 1. Invalid arguments and over-long shell paths are rejected. */
+    assert(installer_clear_origin_appcache(NULL, 18185) == -1);
+    assert(installer_clear_origin_appcache("", 18185) == -1);
+    assert(installer_clear_origin_appcache(shell_2a, 0) == -1);
+    assert(installer_clear_origin_appcache(shell_2a, -5) == -1);
+    assert(installer_clear_origin_appcache(shell_2a, 65536) == -1);
     {
-        char levels[5][2048];
-        char path[2048] = "/user/home/0000002a/webkit/shell";
-        char component[200];
-        memset(component, 'x', sizeof(component) - 1);
-        component[sizeof(component) - 1] = '\0';
-
-        for (int i = 0; i < 5; i++) {
-            size_t used = strlen(path);
-            int len = snprintf(path + used, sizeof(path) - used, "/%s", component);
-            assert(len > 0 && (size_t)len < sizeof(path) - used);
-            make_dir(path);
-            strcpy(levels[i], path);
-        }
-        assert(strlen(path) >= 1024);
-        make_file("/user/home/0000002a/webkit/shell/sibling", "clean me");
-
-        assert(installer_clear_webkit_data() == -1);
-        assert(!exists("/user/home/0000002a/webkit/shell/sibling"));
-        assert(exists(levels[4]));
-
-        for (int i = 4; i >= 0; i--) {
-            char real_dir[2048];
-            mkpath(real_dir, sizeof(real_dir), levels[i]);
-            assert(__real_rmdir(real_dir) == 0);
-        }
+        char huge[1100];
+        memset(huge, 'a', sizeof(huge) - 1);
+        huge[0] = '/';
+        huge[sizeof(huge) - 1] = '\0';
+        assert(installer_clear_origin_appcache(huge, 18185) == -1);
     }
 
-    /* If webkit/shell itself is a symlink, refuse to traverse it and fail. */
-    char shell_path[2048];
-    mkpath(shell_path, sizeof(shell_path),
-           "/user/home/0000002a/webkit/shell");
-    assert(rmdir(shell_path) == 0);
-    assert(symlink("/user/home/0000002b", shell_path) == 0);
+    /* 2. Foreground user lookup errors fail cleanly without touching DB. */
+    fg_user_rc = -1;
     assert(installer_clear_webkit_data() == -1);
-    assert(is_symlink("/user/home/0000002a/webkit/shell"));
-    assert(exists("/user/home/0000002b/keep"));
-    assert_content("/user/home/0000002b/keep", "other user");
+    fg_user_rc = 0;
+    fg_user_uid = 0;
+    assert(installer_clear_webkit_data() == -1);
+    fg_user_uid = 42;
+    assert(path_exists(ext_18185));
 
-    /* A missing shell is harmless. */
-    assert(unlink(shell_path) == 0);
+    /* 3. Prefix safety: port 1818 must NOT delete port 18182/18185/18191. */
+    assert(installer_clear_origin_appcache(shell_2a, 1818) == 0);
+    assert(path_exists(ext_18185));
+    assert(path_exists(ext_18191));
+
+    /* 4. End-to-end installer_clear_webkit_data() (WKALI_PORT=18185):
+     *    deletes ONLY 18185 (including ext_18185.bin), preserving 18182,
+     *    18191 (ext_18191.bin), cookies, resource-load stats, and user 2b. */
     assert(installer_clear_webkit_data() == 0);
-    assert(exists("/user/home/0000002b/keep"));
+    assert(!path_exists(ext_18185));
+    assert_file_content(ext_18191, "keep-18191");
+    assert_file_content(cookies_2a, "cookies-keep");
+    assert_file_content(obs_2a, "rls-keep");
+    assert_file_content(keep_2b, "other user");
 
-    puts("webkit cleaner hardening passed: symlinks are not followed and long paths are rejected");
+    /* 5. Unsafe DeletedCacheResources paths (../ traversal and symlinks)
+     *    must be refused without touching outside targets. */
+    {
+        char shell_unsafe[1024];
+        char outside[1024];
+        char evil_link[1024];
+        mkpath(shell_unsafe, sizeof(shell_unsafe), root, "/unsafe-shell");
+        mkpath(outside, sizeof(outside), root, "/unsafe-shell/outside.txt");
+        mkpath(evil_link, sizeof(evil_link), root, "/unsafe-shell/appcache/evil_link.bin");
+
+        assert(installer_clear_origin_appcache(shell_unsafe, 18185) == -1);
+        assert_file_content(outside, "do-not-delete");
+        assert(path_is_symlink(evil_link));
+    }
+
+    /* 6. Symlinks at shell, appcache, or ApplicationCache.db are refused. */
+    {
+        char sym_shell[1024];
+        mkpath(sym_shell, sizeof(sym_shell), root, "/sym-shell");
+        assert(symlink(shell_2a, sym_shell) == 0);
+        assert(installer_clear_origin_appcache(sym_shell, 18182) == -1);
+
+        char dir_sym_ac[1024];
+        char ac_link[1024];
+        char target_ac[1024];
+        mkpath(dir_sym_ac, sizeof(dir_sym_ac), root, "/dir-sym-ac");
+        mkpath(ac_link, sizeof(ac_link), root, "/dir-sym-ac/appcache");
+        mkpath(target_ac, sizeof(target_ac), root, "/user/home/0000002a/webkit/shell/appcache");
+        assert(mkdir(dir_sym_ac, 0755) == 0);
+        assert(symlink(target_ac, ac_link) == 0);
+        assert(installer_clear_origin_appcache(dir_sym_ac, 18182) == -1);
+
+        char dir_sym_db[1024];
+        char dir_sym_db_ac[1024];
+        char db_link[1024];
+        char real_db[1024];
+        mkpath(dir_sym_db, sizeof(dir_sym_db), root, "/dir-sym-db");
+        mkpath(dir_sym_db_ac, sizeof(dir_sym_db_ac), root, "/dir-sym-db/appcache");
+        mkpath(db_link, sizeof(db_link), root, "/dir-sym-db/appcache/ApplicationCache.db");
+        mkpath(real_db, sizeof(real_db), root, "/user/home/0000002a/webkit/shell/appcache/ApplicationCache.db");
+        assert(mkdir(dir_sym_db, 0755) == 0);
+        assert(mkdir(dir_sym_db_ac, 0755) == 0);
+        assert(symlink(real_db, db_link) == 0);
+        assert(installer_clear_origin_appcache(dir_sym_db, 18182) == -1);
+    }
+
+    /* 7. Corrupt ApplicationCache.db removes ONLY ApplicationCache.db{,-wal,-shm},
+     *    preserving cookies and other sibling data. */
+    {
+        char shell_corrupt[1024];
+        char db_c[1024], wal_c[1024], shm_c[1024], cookie_c[1024];
+        mkpath(shell_corrupt, sizeof(shell_corrupt), root, "/corrupt-shell");
+        mkpath(db_c, sizeof(db_c), root, "/corrupt-shell/appcache/ApplicationCache.db");
+        mkpath(wal_c, sizeof(wal_c), root, "/corrupt-shell/appcache/ApplicationCache.db-wal");
+        mkpath(shm_c, sizeof(shm_c), root, "/corrupt-shell/appcache/ApplicationCache.db-shm");
+        mkpath(cookie_c, sizeof(cookie_c), root, "/corrupt-shell/NKCookie.jar.db");
+
+        assert(installer_clear_origin_appcache(shell_corrupt, 18185) == 0);
+        assert(!path_exists(db_c));
+        assert(!path_exists(wal_c));
+        assert(!path_exists(shm_c));
+        assert_file_content(cookie_c, "cookies-survive-corrupt");
+    }
+
+    /* 8. Non-corrupt write error (read-only DB) must return -1 and NEVER wipe DB. */
+    if (geteuid() != 0) {
+        char shell_ro[1024];
+        char db_ro[1024];
+        mkpath(shell_ro, sizeof(shell_ro), root, "/ro-shell");
+        mkpath(db_ro, sizeof(db_ro), root, "/ro-shell/appcache/ApplicationCache.db");
+
+        assert(installer_clear_origin_appcache(shell_ro, 18185) == -1);
+        assert(path_exists(db_ro));
+    }
+
+    /* 9. Missing directories, missing DB, 0-byte DB, and empty-schema DB are no-ops. */
+    {
+        char missing[1024];
+        mkpath(missing, sizeof(missing), root, "/does-not-exist");
+        assert(installer_clear_origin_appcache(missing, 18185) == 0);
+
+        char empty_dir[1024];
+        char empty_ac[1024];
+        char zero_db[1024];
+        mkpath(empty_dir, sizeof(empty_dir), root, "/zero-shell");
+        mkpath(empty_ac, sizeof(empty_ac), root, "/zero-shell/appcache");
+        mkpath(zero_db, sizeof(zero_db), root, "/zero-shell/appcache/ApplicationCache.db");
+        assert(mkdir(empty_dir, 0755) == 0);
+        assert(installer_clear_origin_appcache(empty_dir, 18185) == 0);
+        assert(mkdir(empty_ac, 0755) == 0);
+        assert(installer_clear_origin_appcache(empty_dir, 18185) == 0);
+        FILE *f = fopen(zero_db, "wb");
+        assert(f != NULL && fclose(f) == 0);
+        assert(installer_clear_origin_appcache(empty_dir, 18185) == 0);
+
+        char empty_tables[1024];
+        mkpath(empty_tables, sizeof(empty_tables), root, "/empty-tables-shell");
+        assert(installer_clear_origin_appcache(empty_tables, 18185) == 0);
+    }
+
+    puts("surgical webkit cleaner tests passed");
     return 0;
 }

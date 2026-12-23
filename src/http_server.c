@@ -18,7 +18,6 @@
 #include "app_installer.h"
 #include "home_placement.h"
 #include "local_dns.h"
-#include "webkit_cleaner.h"
 #include "simulate_corrupt.h"
 
 /* Cross-origin access is limited to the loopback installer page. Action routes
@@ -32,10 +31,13 @@ atomic_int http_keep_running = 1;
 /* Set to 1 only when /install succeeds so shutdown knows to notify success. */
 atomic_int install_completed = 0;
 
-/* Set to 1 by a successful /clear-webkit-data, read by the main loop to
- * re-launch the browser. atomic so the store in a connection thread is
- * visible to the main loop. */
+/* Set to 1 by /clear-webkit-data, read by the main loop to close the browser,
+ * surgically clear only WKALI_PORT's AppCache origin, and re-launch with
+ * ?retry=1. atomic so the store in a connection thread is visible to main. */
 atomic_int webkit_data_cleared = 0;
+
+/* Guard so duplicate /clear-webkit-data requests cannot re-trigger cleanup. */
+static atomic_int webkit_clear_scheduled = 0;
 
 /* Wobkot supports PS5 3.00 through 13.60. Read the firmware from the
  * User-Agent, or a ?fw= argument for desktop testing. */
@@ -223,22 +225,21 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         http_status = MHD_HTTP_OK;
         atomic_store(&http_keep_running, 0);
     } else if (strcmp(url, ROUTE_CLEAR_WEBKIT_DATA) == 0) {
-        int err = installer_clear_webkit_data();
-        if (err == 0) {
-            installer_log("[WKALI] WebKit data cleared successfully. Will re-launch browser.\n");
-            simulate_on_clear_success();
+        if (atomic_exchange(&webkit_clear_scheduled, 1) == 0) {
+            installer_log("[WKALI] Origin cache clear requested for port %d. Scheduling browser close and retry.\n",
+                          WKALI_PORT);
             resp = MHD_create_response_from_buffer(2, (void *)"OK",
                                                    MHD_RESPMEM_PERSISTENT);
             MHD_add_response_header(resp, "Content-Type", "text/plain");
             http_status = MHD_HTTP_OK;
             atomic_store(&webkit_data_cleared, 1);
         } else {
-            installer_log("[WKALI] WebKit data clear failed.\n");
-            const char *fail = "Clear failed";
+            installer_log("[WKALI] Duplicate origin cache clear request rejected.\n");
+            const char *fail = "Clear already requested";
             resp = MHD_create_response_from_buffer(strlen(fail), (void *)fail,
                                                    MHD_RESPMEM_PERSISTENT);
             MHD_add_response_header(resp, "Content-Type", "text/plain");
-            http_status = MHD_HTTP_INTERNAL_SERVER_ERROR;
+            http_status = MHD_HTTP_CONFLICT;
         }
     } else {
         const FileEntry *entry = registry_lookup(url);

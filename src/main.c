@@ -26,6 +26,8 @@
 #include "browser_close.h"
 #include "http_server.h"
 #include "ps5_launcher.h"
+#include "simulate_corrupt.h"
+#include "webkit_cleaner.h"
 
 /* Bind the temporary installer server to loopback only. MHD listens on every
  * interface when MHD_OPTION_SOCK_ADDR is omitted. */
@@ -163,24 +165,38 @@ int main(void) {
     int webkit_clear_attempts = 0;
 
     while (atomic_load(&http_keep_running)) {
-        /* Check if the frontend requested a WebKit data clear */
+        /* Check if the frontend requested a one-shot origin AppCache clear */
         if (atomic_load(&webkit_data_cleared)) {
             atomic_store(&webkit_data_cleared, 0);
             webkit_clear_attempts++;
 
             if (webkit_clear_attempts <= 1) {
-                /* Give the HTTP response time to flush before re-launching */
-                usleep(500000);
-                installer_log("[WKALI] Re-launching browser after WebKit data clear (attempt %d)...\n",
-                          webkit_clear_attempts);
-                char retry_url[256];
-                snprintf(retry_url, sizeof(retry_url),
-                         "http://127.0.0.1:%d/?v=%s&retry=1",
-                         WKALI_PORT, WKAL_FULL_VERSION);
-                ps5_launch_browser(retry_url);
+                /* Let the HTTP 200 response reach the page, then close
+                 * SceNKWebProcess cleanly so no in-memory AppCache state or
+                 * open WAL transaction collides with our surgical SQLite clear. */
+                usleep(300000);
+                (void)wkal_close_browser();
+                (void)wkal_wait_browser_closed(4000u);
+                usleep(300000);
+
+                if (installer_clear_webkit_data() == 0) {
+                    installer_log("[WKALI] Origin cache cleared for port %d. Re-launching browser (attempt %d)...\n",
+                                  WKALI_PORT, webkit_clear_attempts);
+                    simulate_on_clear_success();
+                    char retry_url[256];
+                    snprintf(retry_url, sizeof(retry_url),
+                             "http://127.0.0.1:%d/?v=%s&retry=1",
+                             WKALI_PORT, WKAL_FULL_VERSION);
+                    ps5_launch_browser(retry_url);
+                } else {
+                    installer_log("[WKALI] Origin cache clear failed for port %d; stopping installer.\n",
+                                  WKALI_PORT);
+                    atomic_store(&http_keep_running, 0);
+                }
             } else {
                 installer_log("[WKALI] WebKit clear already attempted %d time(s), not re-launching.\n",
-                          webkit_clear_attempts);
+                              webkit_clear_attempts);
+                atomic_store(&http_keep_running, 0);
             }
         }
         usleep(100000); /* 100ms sleep */
@@ -196,6 +212,7 @@ int main(void) {
     usleep(500000);
 
     (void)wkal_close_browser();
+    (void)wkal_wait_browser_closed(4000u);
 
     if (daemon)
         MHD_stop_daemon(daemon);

@@ -18,6 +18,7 @@
 #include <sys/types.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
+#include <unistd.h>
 
 extern int sceKernelLoadStartModule(const char *path, size_t args,
                                     const void *argp, uint32_t flags,
@@ -41,7 +42,7 @@ typedef struct {
 typedef int (*shell_ui_init_fn)(void);
 typedef int (*shell_ui_launch_uri_fn)(const char *, SceShellUIUtilLaunchByUriParam *);
 
-static int wkal_browser_is_running(void) {
+int wkal_browser_is_running(void) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
     size_t buf_size = 0;
 
@@ -109,4 +110,24 @@ int wkal_close_browser(void) {
     }
 
     return p_launch(WKAL_HOME_URI, &param) == 0 ? 0 : -1;
+}
+
+int wkal_wait_browser_closed(unsigned int timeout_ms) {
+    unsigned int elapsed = 0;
+
+    while (wkal_browser_is_running()) {
+        if (elapsed >= timeout_ms)
+            return 0;
+        unsigned int step = timeout_ms - elapsed;
+        if (step > 100u)
+            step = 100u;
+#ifdef WKAL_BROWSER_CLOSE_HOST_TEST
+        wkal_test_sleep_ms(step);
+#else
+        usleep((useconds_t)step * 1000u);
+#endif
+        elapsed += step;
+    }
+
+    return 1;
 }

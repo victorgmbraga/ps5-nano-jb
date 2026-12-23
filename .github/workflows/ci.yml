@@ -27,6 +27,14 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Cache SQLite amalgamation
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/deps/sqlite/sqlite3.c
+            build/deps/sqlite/sqlite3.h
+          key: sqlite-amalgamation-${{ hashFiles('tools/download_sqlite.sh') }}
+
       - name: Run offline tests
         run: |
           node --check frontend/autoloader/app.js

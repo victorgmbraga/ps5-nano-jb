@@ -1,30 +1,51 @@
 /*
- * Hardened WebKit data cleaner.
+ * Surgical per-origin WebKit AppCache cleaner.
  *
- * The shared installer helper in ps5-webkit-remote-loader follows symlinks
- * and truncates paths while recursively deleting the browser's WebKit shell.
- * This product-specific implementation keeps the same entry point but uses
- * lstat(), refuses to traverse links, and rejects over-long paths. The shared
- * helper should receive the same treatment upstream.
+ * The upstream installer helper in ps5-webkit-remote-loader recursively
+ * deletes all contents of /user/home/<uid>/webkit/shell/, which wipes every
+ * other installed WebKit shortcut's offline AppCache whenever a single
+ * installer triggers self-heal.
+ *
+ * This implementation opens <shell>/appcache/ApplicationCache.db via SQLite
+ * and deletes ONLY the rows belonging to the active installer's loopback port
+ * (WKALI_PORT), letting WebKit's built-in cascade triggers clean up dependent
+ * CacheEntries / CacheResources / CacheResourceData rows while preserving all
+ * other origins, cookies (NKCookie.jar.db), and resource-load statistics.
+ *
+ * Hardening guarantees:
+ *   - Uses lstat() on every path component and refuses to follow symlinks.
+ *   - Rejects over-long paths without silent truncation.
+ *   - Never wipes ApplicationCache.db on transient lock/I/O errors.
+ *   - Only removes ApplicationCache.db{,-wal,-shm} if SQLite reports genuine
+ *     file corruption (SQLITE_CORRUPT / SQLITE_NOTADB).
  */
 
-#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "installer_support.h"
 #include "installer_config.h"
+#include "installer_support.h"
+#include "sqlite3.h"
 #include "webkit_cleaner.h"
+#include "webkit_cleaner_origin.h"
 
+#ifndef WKAL_USER_HOME_BASE
 #define WKAL_USER_HOME_BASE "/user/home"
-#define WKAL_CLEANER_MAX_PATH 1024
-#define WKAL_CLEANER_MAX_DEPTH 32
+#endif
 
-static int child_path(char *out, size_t out_size, const char *dir,
-                      const char *name) {
+#define WKAL_CLEANER_MAX_PATH 1024
+#define WKAL_CLEANER_BUSY_TIMEOUT_MS 5000
+
+static int is_corrupt_rc(int rc) {
+    return rc == SQLITE_CORRUPT || rc == SQLITE_NOTADB;
+}
+
+static int join_path(char *out, size_t out_size, const char *dir,
+                     const char *name) {
     int len = snprintf(out, out_size, "%s/%s", dir, name);
     if (len < 0 || (size_t)len >= out_size) {
         installer_log(INSTALLER_LOG_PREFIX " Path too long: %s/%s\n", dir, name);
@@ -33,56 +54,503 @@ static int child_path(char *out, size_t out_size, const char *dir,
     return 0;
 }
 
-static int rm_rf_contents(const char *dir_path, int depth) {
-    if (depth >= WKAL_CLEANER_MAX_DEPTH) {
-        installer_log(INSTALLER_LOG_PREFIX " Directory nesting too deep: %s\n", dir_path);
+/* Accept only a single flat filename inside appcache/ (no slashes, no dot-dirs). */
+static int is_safe_flat_filename(const char *name) {
+    if (!name || name[0] == '\0')
+        return 0;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+        return 0;
+    for (const char *p = name; *p; p++) {
+        if (*p == '/' || *p == '\\')
+            return 0;
+    }
+    return 1;
+}
+
+static int unlink_regular_file_if_present(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        if (errno == ENOENT)
+            return 0;
+        installer_log(INSTALLER_LOG_PREFIX " Cannot inspect %s (errno=%d)\n",
+                      path, errno);
         return -1;
     }
-
-    DIR *dir = opendir(dir_path);
-    if (!dir)
+    if (!S_ISREG(st.st_mode)) {
+        installer_log(INSTALLER_LOG_PREFIX
+                      " Refusing to unlink non-regular file %s\n",
+                      path);
         return -1;
+    }
+    if (unlink(path) != 0 && errno != ENOENT) {
+        installer_log(INSTALLER_LOG_PREFIX " Failed to unlink %s (errno=%d)\n",
+                      path, errno);
+        return -1;
+    }
+    return 0;
+}
 
+static int remove_corrupt_appcache_db(const char *appcache_dir) {
+    static const char *const k_files[] = {
+        "ApplicationCache.db",
+        "ApplicationCache.db-wal",
+        "ApplicationCache.db-shm",
+    };
     int ret = 0;
-    struct dirent *entry;
 
-    while ((entry = readdir(dir)) != NULL) {
-        if (strcmp(entry->d_name, ".") == 0 ||
-            strcmp(entry->d_name, "..") == 0)
-            continue;
-
+    for (size_t i = 0; i < sizeof(k_files) / sizeof(k_files[0]); i++) {
         char path[WKAL_CLEANER_MAX_PATH];
-        if (child_path(path, sizeof(path), dir_path, entry->d_name) != 0) {
+        if (join_path(path, sizeof(path), appcache_dir, k_files[i]) != 0) {
             ret = -1;
             continue;
         }
-
-        struct stat st;
-        if (lstat(path, &st) != 0) {
+        if (unlink_regular_file_if_present(path) != 0)
             ret = -1;
-            continue;
-        }
-
-        if (S_ISLNK(st.st_mode)) {
-            /* Delete the link itself; never walk into its target. */
-            if (unlink(path) != 0)
-                ret = -1;
-        } else if (S_ISDIR(st.st_mode)) {
-            if (rm_rf_contents(path, depth + 1) != 0)
-                ret = -1;
-            if (rmdir(path) != 0)
-                ret = -1;
-        } else if (unlink(path) != 0) {
-            ret = -1;
-        }
     }
-
-    closedir(dir);
     return ret;
 }
 
+static int table_exists(sqlite3 *db, const char *name, int *out_rc) {
+    sqlite3_stmt *st = NULL;
+    int rc = sqlite3_prepare_v2(
+        db,
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1 LIMIT 1;",
+        -1, &st, NULL);
+    if (rc != SQLITE_OK) {
+        *out_rc = rc;
+        return -1;
+    }
+    sqlite3_bind_text(st, 1, name, -1, SQLITE_STATIC);
+    rc = sqlite3_step(st);
+    sqlite3_finalize(st);
+    if (rc == SQLITE_ROW) {
+        *out_rc = SQLITE_OK;
+        return 1;
+    }
+    if (rc == SQLITE_DONE) {
+        *out_rc = SQLITE_OK;
+        return 0;
+    }
+    *out_rc = rc;
+    return -1;
+}
+
+static int run_delete_4(sqlite3 *db, const char *sql,
+                        const char *p1, const char *p2,
+                        const char *p3, const char *p4) {
+    sqlite3_stmt *st = NULL;
+    int rc = sqlite3_prepare_v2(db, sql, -1, &st, NULL);
+    if (rc != SQLITE_OK)
+        return rc;
+    sqlite3_bind_text(st, 1, p1, -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 2, p2, -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 3, p3, -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 4, p4, -1, SQLITE_STATIC);
+    rc = sqlite3_step(st);
+    int fin_rc = sqlite3_finalize(st);
+    if (rc == SQLITE_DONE)
+        return fin_rc;
+    return rc;
+}
+
+static int run_delete_2(sqlite3 *db, const char *sql,
+                        const char *p1, const char *p2) {
+    sqlite3_stmt *st = NULL;
+    int rc = sqlite3_prepare_v2(db, sql, -1, &st, NULL);
+    if (rc != SQLITE_OK)
+        return rc;
+    sqlite3_bind_text(st, 1, p1, -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 2, p2, -1, SQLITE_STATIC);
+    rc = sqlite3_step(st);
+    int fin_rc = sqlite3_finalize(st);
+    if (rc == SQLITE_DONE)
+        return fin_rc;
+    return rc;
+}
+
+/*
+ * Unlink any flat resource files queued into DeletedCacheResources by WebKit's
+ * CacheResourceDataDeleted trigger, then remove only the rows whose backing
+ * files were safely removed (or already absent).
+ */
+static int cleanup_deleted_resources(sqlite3 *db, const char *appcache_dir,
+                                     int *out_sqlite_rc) {
+    *out_sqlite_rc = SQLITE_OK;
+
+    sqlite3_stmt *st = NULL;
+    int rc = sqlite3_prepare_v2(
+        db, "SELECT id, path FROM DeletedCacheResources;", -1, &st, NULL);
+    if (rc != SQLITE_OK) {
+        *out_sqlite_rc = rc;
+        return -1;
+    }
+
+    sqlite3_int64 *done_ids = NULL;
+    size_t done_count = 0;
+    size_t done_cap = 0;
+    int had_file_err = 0;
+
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+        sqlite3_int64 row_id = sqlite3_column_int64(st, 0);
+        const char *rel = (const char *)sqlite3_column_text(st, 1);
+
+        int safe_to_clear_row = 0;
+        if (!rel || rel[0] == '\0') {
+            safe_to_clear_row = 1;
+        } else if (!is_safe_flat_filename(rel)) {
+            installer_log(INSTALLER_LOG_PREFIX
+                          " Refusing unsafe DeletedCacheResources path: %s\n",
+                          rel);
+            had_file_err = 1;
+        } else {
+            char file_path[WKAL_CLEANER_MAX_PATH];
+            if (join_path(file_path, sizeof(file_path), appcache_dir, rel) != 0) {
+                had_file_err = 1;
+            } else if (unlink_regular_file_if_present(file_path) == 0) {
+                safe_to_clear_row = 1;
+            } else {
+                had_file_err = 1;
+            }
+        }
+
+        if (safe_to_clear_row) {
+            if (done_count == done_cap) {
+                size_t ncap = done_cap ? done_cap * 2u : 16u;
+                sqlite3_int64 *nb = (sqlite3_int64 *)realloc(
+                    done_ids, ncap * sizeof(*done_ids));
+                if (!nb) {
+                    had_file_err = 1;
+                    break;
+                }
+                done_ids = nb;
+                done_cap = ncap;
+            }
+            done_ids[done_count++] = row_id;
+        }
+    }
+
+    int fin_rc = sqlite3_finalize(st);
+    if (rc != SQLITE_DONE) {
+        free(done_ids);
+        *out_sqlite_rc = rc;
+        return -1;
+    }
+    if (fin_rc != SQLITE_OK) {
+        free(done_ids);
+        *out_sqlite_rc = fin_rc;
+        return -1;
+    }
+
+    if (done_count > 0) {
+        rc = sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
+        if (rc != SQLITE_OK) {
+            free(done_ids);
+            *out_sqlite_rc = rc;
+            return -1;
+        }
+
+        sqlite3_stmt *del = NULL;
+        rc = sqlite3_prepare_v2(
+            db, "DELETE FROM DeletedCacheResources WHERE id = ?1;",
+            -1, &del, NULL);
+        if (rc != SQLITE_OK) {
+            (void)sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
+            free(done_ids);
+            *out_sqlite_rc = rc;
+            return -1;
+        }
+
+        for (size_t i = 0; i < done_count; i++) {
+            sqlite3_reset(del);
+            sqlite3_bind_int64(del, 1, done_ids[i]);
+            rc = sqlite3_step(del);
+            if (rc != SQLITE_DONE) {
+                break;
+            }
+        }
+        int del_fin = sqlite3_finalize(del);
+        if (rc != SQLITE_DONE || del_fin != SQLITE_OK) {
+            (void)sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
+            free(done_ids);
+            *out_sqlite_rc = (rc != SQLITE_DONE) ? rc : del_fin;
+            return -1;
+        }
+
+        rc = sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL);
+        if (rc != SQLITE_OK) {
+            (void)sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
+            free(done_ids);
+            *out_sqlite_rc = rc;
+            return -1;
+        }
+    }
+
+    free(done_ids);
+    return had_file_err ? -1 : 0;
+}
+
+int installer_clear_origin_appcache(const char *shell_path, int port) {
+    if (!shell_path || shell_path[0] == '\0' || port <= 0 || port > 65535) {
+        installer_log(INSTALLER_LOG_PREFIX
+                      " Invalid AppCache cleaner arguments (port=%d)\n",
+                      port);
+        return -1;
+    }
+
+    if (strlen(shell_path) >= WKAL_CLEANER_MAX_PATH) {
+        installer_log(INSTALLER_LOG_PREFIX " WebKit shell path too long\n");
+        return -1;
+    }
+
+    struct stat st;
+    if (lstat(shell_path, &st) != 0) {
+        if (errno == ENOENT) {
+            installer_log(INSTALLER_LOG_PREFIX
+                          " No webkit/shell directory at %s, nothing to clear\n",
+                          shell_path);
+            return 0;
+        }
+        installer_log(INSTALLER_LOG_PREFIX " Cannot inspect %s (errno=%d)\n",
+                      shell_path, errno);
+        return -1;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        installer_log(INSTALLER_LOG_PREFIX
+                      " %s is not a directory; refusing to follow it\n",
+                      shell_path);
+        return -1;
+    }
+
+    char appcache_dir[WKAL_CLEANER_MAX_PATH];
+    if (join_path(appcache_dir, sizeof(appcache_dir), shell_path, "appcache") != 0)
+        return -1;
+
+    if (lstat(appcache_dir, &st) != 0) {
+        if (errno == ENOENT) {
+            installer_log(INSTALLER_LOG_PREFIX
+                          " No appcache directory at %s, nothing to clear\n",
+                          appcache_dir);
+            return 0;
+        }
+        installer_log(INSTALLER_LOG_PREFIX " Cannot inspect %s (errno=%d)\n",
+                      appcache_dir, errno);
+        return -1;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        installer_log(INSTALLER_LOG_PREFIX
+                      " %s is not a directory; refusing to follow it\n",
+                      appcache_dir);
+        return -1;
+    }
+
+    char db_path[WKAL_CLEANER_MAX_PATH];
+    if (join_path(db_path, sizeof(db_path), appcache_dir, "ApplicationCache.db") != 0)
+        return -1;
+
+    if (lstat(db_path, &st) != 0) {
+        if (errno == ENOENT) {
+            installer_log(INSTALLER_LOG_PREFIX
+                          " No ApplicationCache.db at %s, nothing to clear\n",
+                          db_path);
+            return 0;
+        }
+        installer_log(INSTALLER_LOG_PREFIX " Cannot inspect %s (errno=%d)\n",
+                      db_path, errno);
+        return -1;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        installer_log(INSTALLER_LOG_PREFIX
+                      " %s is not a regular file; refusing to open it\n",
+                      db_path);
+        return -1;
+    }
+    if (st.st_size == 0) {
+        installer_log(INSTALLER_LOG_PREFIX
+                      " Empty ApplicationCache.db, nothing to clear\n");
+        return 0;
+    }
+
+    uid_t saved_euid = geteuid();
+    int switched_euid = 0;
+    if (saved_euid == 0 && st.st_uid != 0) {
+        if (seteuid(st.st_uid) == 0) {
+            switched_euid = 1;
+        }
+    }
+
+    int final_ret = -1;
+    sqlite3 *db = NULL;
+    int rc = sqlite3_open_v2(db_path, &db, SQLITE_OPEN_READWRITE, NULL);
+    if (rc != SQLITE_OK) {
+        if (db)
+            sqlite3_close(db);
+        if (is_corrupt_rc(rc)) {
+            installer_log(INSTALLER_LOG_PREFIX
+                          " ApplicationCache.db corrupt on open (rc=%d); removing DB files only\n",
+                          rc);
+            final_ret = remove_corrupt_appcache_db(appcache_dir);
+            goto out_euid;
+        }
+        installer_log(INSTALLER_LOG_PREFIX
+                      " Failed to open ApplicationCache.db (rc=%d)\n",
+                      rc);
+        goto out_euid;
+    }
+
+    if (sqlite3_db_readonly(db, "main") != 0) {
+        installer_log(INSTALLER_LOG_PREFIX
+                      " ApplicationCache.db opened read-only; refusing to proceed\n");
+        sqlite3_close(db);
+        goto out_euid;
+    }
+
+    sqlite3_busy_timeout(db, WKAL_CLEANER_BUSY_TIMEOUT_MS);
+    (void)sqlite3_exec(db, "PRAGMA temp_store=MEMORY;", NULL, NULL, NULL);
+
+    char origin_ip[64];
+    char origin_lh[64];
+    char url_ip[96];
+    char url_lh[96];
+    snprintf(origin_ip, sizeof(origin_ip), "http_127.0.0.1_%d", port);
+    snprintf(origin_lh, sizeof(origin_lh), "http_localhost_%d", port);
+    snprintf(url_ip, sizeof(url_ip), "http://127.0.0.1:%d/%%", port);
+    snprintf(url_lh, sizeof(url_lh), "http://localhost:%d/%%", port);
+
+    int in_tx = 0;
+    int corrupt = 0;
+    int had_deleted_table = 0;
+
+    rc = sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL);
+    if (rc != SQLITE_OK) {
+        corrupt = is_corrupt_rc(rc);
+        goto fail_db;
+    }
+    in_tx = 1;
+
+    int sql_rc = SQLITE_OK;
+    int has_groups = table_exists(db, "CacheGroups", &sql_rc);
+    if (has_groups < 0) { rc = sql_rc; corrupt = is_corrupt_rc(rc); goto fail_db; }
+
+    int has_caches = table_exists(db, "Caches", &sql_rc);
+    if (has_caches < 0) { rc = sql_rc; corrupt = is_corrupt_rc(rc); goto fail_db; }
+
+    int has_origins = table_exists(db, "Origins", &sql_rc);
+    if (has_origins < 0) { rc = sql_rc; corrupt = is_corrupt_rc(rc); goto fail_db; }
+
+    had_deleted_table = table_exists(db, "DeletedCacheResources", &sql_rc);
+    if (had_deleted_table < 0) { rc = sql_rc; corrupt = is_corrupt_rc(rc); goto fail_db; }
+
+    if (!has_groups && !has_caches && !has_origins) {
+        (void)sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL);
+        sqlite3_close(db);
+        installer_log(INSTALLER_LOG_PREFIX
+                      " ApplicationCache.db has no AppCache tables yet\n");
+        final_ret = 0;
+        goto out_euid;
+    }
+
+    if (has_caches && has_groups) {
+        rc = run_delete_4(
+            db,
+            "DELETE FROM Caches WHERE cacheGroup IN ("
+            "  SELECT id FROM CacheGroups"
+            "  WHERE origin IN (?1, ?2)"
+            "     OR manifestURL LIKE ?3"
+            "     OR manifestURL LIKE ?4"
+            ");",
+            origin_ip, origin_lh, url_ip, url_lh);
+        if (rc != SQLITE_OK) { corrupt = is_corrupt_rc(rc); goto fail_db; }
+    }
+
+    if (has_groups) {
+        rc = run_delete_4(
+            db,
+            "DELETE FROM CacheGroups"
+            " WHERE origin IN (?1, ?2)"
+            "    OR manifestURL LIKE ?3"
+            "    OR manifestURL LIKE ?4;",
+            origin_ip, origin_lh, url_ip, url_lh);
+        if (rc != SQLITE_OK) { corrupt = is_corrupt_rc(rc); goto fail_db; }
+    }
+
+    if (has_origins) {
+        rc = run_delete_2(
+            db,
+            "DELETE FROM Origins WHERE origin IN (?1, ?2);",
+            origin_ip, origin_lh);
+        if (rc != SQLITE_OK) { corrupt = is_corrupt_rc(rc); goto fail_db; }
+    }
+
+    rc = sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL);
+    if (rc != SQLITE_OK) {
+        corrupt = is_corrupt_rc(rc);
+        goto fail_db;
+    }
+    in_tx = 0;
+
+    int cleanup_err = 0;
+    if (had_deleted_table) {
+        int del_sql_rc = SQLITE_OK;
+        if (cleanup_deleted_resources(db, appcache_dir, &del_sql_rc) != 0) {
+            if (is_corrupt_rc(del_sql_rc)) {
+                rc = del_sql_rc;
+                corrupt = 1;
+                goto fail_db;
+            }
+            cleanup_err = 1;
+        }
+    }
+
+    /* Best-effort WAL checkpoint; non-fatal if another process holds a reader. */
+    int wal_log = 0, wal_ckpt = 0;
+    if (sqlite3_wal_checkpoint_v2(db, NULL, SQLITE_CHECKPOINT_TRUNCATE,
+                                  &wal_log, &wal_ckpt) != SQLITE_OK) {
+        (void)sqlite3_wal_checkpoint_v2(db, NULL, SQLITE_CHECKPOINT_PASSIVE,
+                                        &wal_log, &wal_ckpt);
+    }
+
+    sqlite3_close(db);
+
+    if (cleanup_err) {
+        installer_log(INSTALLER_LOG_PREFIX
+                      " Cleared AppCache rows for port %d with file cleanup warnings\n",
+                      port);
+        final_ret = -1;
+        goto out_euid;
+    }
+
+    installer_log(INSTALLER_LOG_PREFIX
+                  " Surgically cleared AppCache origin for port %d\n",
+                  port);
+    final_ret = 0;
+    goto out_euid;
+
+fail_db:
+    if (in_tx)
+        (void)sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
+    sqlite3_close(db);
+
+    if (corrupt) {
+        installer_log(INSTALLER_LOG_PREFIX
+                      " ApplicationCache.db corrupt (rc=%d); removing DB files only\n",
+                      rc);
+        final_ret = remove_corrupt_appcache_db(appcache_dir);
+        goto out_euid;
+    }
+
+    installer_log(INSTALLER_LOG_PREFIX
+                  " Failed to clear AppCache origin for port %d (sqlite rc=%d)\n",
+                  port, rc);
+    final_ret = -1;
+
+out_euid:
+    if (switched_euid)
+        (void)seteuid(saved_euid);
+    return final_ret;
+}
+
 int installer_clear_webkit_data(void) {
-    /* Only the foreground (signed-in) user's data is cleared. */
+    /* Only the foreground (signed-in) user's origin cache is cleared. */
     extern int sceUserServiceGetForegroundUser(int *);
     int user_id = -1;
     if (sceUserServiceGetForegroundUser(&user_id) != 0 || user_id <= 0) {
@@ -99,35 +567,5 @@ int installer_clear_webkit_data(void) {
         return -1;
     }
 
-    struct stat st;
-    if (lstat(shell_path, &st) != 0) {
-        if (errno == ENOENT) {
-            installer_log(INSTALLER_LOG_PREFIX
-                          " No webkit/shell for current user %08x, nothing to clear\n",
-                          (unsigned int)user_id);
-            return 0;
-        }
-        installer_log(INSTALLER_LOG_PREFIX
-                      " Cannot inspect %s (errno=%d)\n",
-                      shell_path, errno);
-        return -1;
-    }
-
-    if (!S_ISDIR(st.st_mode)) {
-        installer_log(INSTALLER_LOG_PREFIX
-                      " webkit/shell for user %08x is not a directory; refusing to follow it\n",
-                      (unsigned int)user_id);
-        return -1;
-    }
-
-    installer_log(INSTALLER_LOG_PREFIX " Clearing %s ...\n", shell_path);
-    if (rm_rf_contents(shell_path, 0) == 0) {
-        installer_log(INSTALLER_LOG_PREFIX
-                      " Cleared webkit/shell for current user %08x\n",
-                      (unsigned int)user_id);
-        return 0;
-    }
-
-    installer_log(INSTALLER_LOG_PREFIX " Errors clearing %s\n", shell_path);
-    return -1;
+    return installer_clear_origin_appcache(shell_path, WKALI_PORT);
 }

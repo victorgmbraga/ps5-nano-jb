@@ -30,6 +30,7 @@ intptr_t kernel_dynlib_dlsym(int pid, uint32_t handle, const char *sym);
 int sceUserServiceInitialize(const void *params);
 int sceUserServiceGetForegroundUser(int *userId);
 int sceUserServiceGetInitialUser(int *userId);
+void wkal_test_sleep_ms(unsigned int ms);
 """
 
 

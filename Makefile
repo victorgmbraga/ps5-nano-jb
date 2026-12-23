@@ -57,11 +57,10 @@ SQLITE_DIR := build/deps/sqlite
 SQLITE_C := $(SQLITE_DIR)/sqlite3.c
 SQLITE_H := $(SQLITE_DIR)/sqlite3.h
 SQLITE_OBJ := build/sqlite3.o
-EXTRA_ELF_OBJS :=
+CFLAGS += -I$(SQLITE_DIR)
+EXTRA_ELF_OBJS := $(SQLITE_OBJ)
 ifeq ($(PROFILE_HOME_PLACEMENT),1)
 SRCS += src/home_placement.c
-CFLAGS += -I$(SQLITE_DIR)
-EXTRA_ELF_OBJS += $(SQLITE_OBJ)
 endif
 ifeq ($(PROFILE_CONFIGURE_LOCAL_DNS),1)
 SRCS += src/local_dns.c

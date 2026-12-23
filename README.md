@@ -74,7 +74,7 @@ The browser stays intentionally blank during execution, runs Wobkot Relapse, clo
 
 - The temporary installer HTTP server binds to `127.0.0.1` only and uses an origin allow-list instead of `*` CORS.
 - `/install`, `/exit`, and `/clear-webkit-data` require `POST` plus the `X-WKALI-Request: 1` header.
-- Clearing WebKit data never follows symlinks, rejects over-long paths, and bounds directory traversal.
+- Clearing WebKit data during self-heal closes `SceNKWebProcess` first and surgically removes only the active shortcut's loopback origin (`http_127.0.0.1_<port>`) from `ApplicationCache.db` (never following symlinks, rejecting over-long paths, and leaving all other shortcuts' AppCaches and cookies untouched).
 - The `/logs` stream and `/version` endpoint were removed.
 
 ## Additional Info
@@ -94,7 +94,7 @@ After confirming every required payload started and stayed up, the launcher inst
 <details>
 <summary><i>What happens if the AppCache download is corrupted during install?</i></summary>
 
-The installer has a silent one-shot cache self-heal (`?retry=1` loop guard). If triggered, it clears the current user's WebKit AppCache across all WebKit shortcuts before retrying.
+The installer has a silent one-shot cache self-heal (`?retry=1` loop guard). If triggered, it closes the browser and surgically clears only the active shortcut's origin (`http_127.0.0.1_<port>`) from `ApplicationCache.db` before retrying — other installed shortcuts and cookies are left untouched (only falling back to resetting `ApplicationCache.db*` if SQLite itself reports database corruption).
 </details>
 
 <details>

@@ -106,9 +106,14 @@ submodule:
 - `make all`: stage the installer page, stable pointer and generated HTML;
   generate a compressed C registry and AppCache manifest; compile
   `installer.elf` with the PS5 SDK (linking the SQLite amalgamation for
-  Games-tab placement). The native build replaces the shared WebKit cleaner with
-  `src/webkit_cleaner.c`, which uses `lstat()` and never follows symlinks while
-  deleting browser data. `build_release.sh` builds the `ps5-nano-jb-sdk` image
+  Games-tab placement and surgical AppCache cleanup). The native build replaces
+  the shared WebKit cleaner with `src/webkit_cleaner.c`, which closes
+  `SceNKWebProcess` first (via `src/main.c`) and surgically deletes only the
+  active installer's loopback origin (`http_127.0.0.1_<port>` /
+  `http_localhost_<port>`) from `appcache/ApplicationCache.db` using SQLite
+  (with `lstat()` symlink refusal, bounded paths, and corrupt-DB-only fallback)
+  so other WebKit shortcuts and cookies are never wiped. `build_release.sh`
+  builds the `ps5-nano-jb-sdk` image
   directly from `third_party/ps5-webkit-remote-loader/Dockerfile.sdk`.
 - `make dev`: serve the generated page on `localhost:8123`.
 - `make clean`: remove generated pages, registry and unversioned artifacts;
@@ -196,10 +201,12 @@ operations are redirected into a temporary tree.
   with no Poops or Lua runtime and no on-screen logs/HUD.
 - `tools/test_http_policy.py` — checks the loopback server's origin allow-list
   and POST-only action gate.
-- `tools/test_webkit_cleaner.py` — checks that the native cleaner never follows
-  symlinks or truncates long paths.
-- `tools/test_browser_close.py` — verifies `SceNKWebProcess` detection and
-  `libSceShellUIUtil` home-navigation close flow.
+- `tools/test_webkit_cleaner.py` — checks surgical per-origin SQLite cleanup of
+  `ApplicationCache.db` (preserving sibling origins, cookies, and resource-load
+  statistics), symlink/path-traversal refusal, and corrupt-DB-only fallback.
+- `tools/test_browser_close.py` — verifies `SceNKWebProcess` detection,
+  `wkal_wait_browser_closed()` polling, and `libSceShellUIUtil` home-navigation
+  close flow.
 - `tools/test_combo_runner.py` — compiles and runs host unit tests for
   compressed sequential multi-payload execution, deduplication, retry-on-early-exit,
   delays, and required-step failure aborting.
