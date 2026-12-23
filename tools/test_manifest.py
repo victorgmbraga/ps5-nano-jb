@@ -60,8 +60,8 @@ def main():
             require(e["elf"] == elf_name and e["size"] == size and e["sha256"] == sha, f"digest mismatch for {pid}")
             require(e["url"] == f"https://github.com/victorgmbraga/ps5-nano-jb/releases/download/v6/{elf_name}", "bad url")
 
-        require("auto DNS 127.0.0.1" in by_id["nano-jb"]["summary"],
-                "nano-jb summary must note auto DNS 127.0.0.1")
+        require("sets DNS 127.0.0.1 on install" in by_id["nano-jb"]["summary"],
+                "nano-jb summary must note install-time DNS 127.0.0.1 setup")
         require("installs Nano Store" in by_id["nano-jb"]["summary"],
                 "nano-jb summary must note automatic Nano Store installation")
 

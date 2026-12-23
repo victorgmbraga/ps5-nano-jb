@@ -54,7 +54,7 @@ def payload_summary(profile):
     summary = " + ".join(parts)
     notes = []
     if profile.get("configure_local_dns"):
-        notes.append("auto DNS 127.0.0.1")
+        notes.append("sets DNS 127.0.0.1 on install")
     comp = profile.get("companion_installer")
     if comp:
         notes.append(f"installs {comp['name']}")

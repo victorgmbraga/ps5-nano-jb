@@ -49,8 +49,6 @@ cp "$ROOT/include/shellui_hide.h" "$WORK/shellui_hide.h"
 cp "$ROOT/include/shellui_hide_shared.h" "$WORK/shellui_hide_shared.h"
 cp "$ROOT/src/browser_close.c" "$WORK/browser_close.c"
 cp "$ROOT/include/browser_close.h" "$WORK/browser_close.h"
-cp "$ROOT/src/local_dns.c" "$WORK/local_dns.c"
-cp "$ROOT/include/local_dns.h" "$WORK/local_dns.h"
 cp "$ROOT/include/wkali_profile.h" "$WORK/wkali_profile.h"
 
 # Stage all profile payloads (raw-DEFLATE compressed when smaller) and emit
@@ -134,13 +132,8 @@ PY
 )"
 
 EXTRA_RUNNER_OBJS=""
-EXTRA_RUNNER_LIBS=""
 if [ "${PROFILE_HIDE_AFTER_LAUNCH:-0}" = "1" ]; then
     EXTRA_RUNNER_OBJS="shellui_hide.o"
-fi
-if [ "${PROFILE_CONFIGURE_LOCAL_DNS:-0}" = "1" ]; then
-    EXTRA_RUNNER_OBJS="${EXTRA_RUNNER_OBJS:+$EXTRA_RUNNER_OBJS }local_dns.o"
-    EXTRA_RUNNER_LIBS="-lSceNet -lSceRegMgr"
 fi
 
 cat > "$WORK/Makefile" <<EOF
@@ -154,7 +147,6 @@ STUB_CFLAGS := --target=x86_64-sie-ps5 -fPIC -fvisibility=hidden -Os -Wall -Werr
                -fno-stack-protector -fno-jump-tables -fno-builtin \\
                -fno-asynchronous-unwind-tables
 EXTRA_RUNNER_OBJS := ${EXTRA_RUNNER_OBJS}
-EXTRA_RUNNER_LIBS := ${EXTRA_RUNNER_LIBS}
 PAYLOAD_ASSETS := ${PAYLOAD_ASSETS}
 
 all: launcher.elf
@@ -174,11 +166,9 @@ runner_plan.o: runner_plan.c runner_plan.h inflate.h
 	\$(CC) \$(CFLAGS) -c -o \$@ runner_plan.c
 browser_close.o: browser_close.c browser_close.h
 	\$(CC) \$(CFLAGS) -c -o \$@ browser_close.c
-local_dns.o: local_dns.c local_dns.h
-	\$(CC) \$(CFLAGS) -c -o \$@ local_dns.c
 shellcore_guard.o: shellcore_guard.c shellcore_guard.h
 	\$(CC) \$(CFLAGS) -c -o \$@ shellcore_guard.c
-runner.o: runner.c wkali_profile.h runner_plan.h payload_table.h browser_close.h local_dns.h shellcore_guard.h shellui_hide.h shellui_hide_shared.h \$(PAYLOAD_ASSETS)
+runner.o: runner.c wkali_profile.h runner_plan.h payload_table.h browser_close.h shellcore_guard.h shellui_hide.h shellui_hide_shared.h \$(PAYLOAD_ASSETS)
 	\$(CC) \$(CFLAGS) -c -o \$@ runner.c
 bootstrap.o: bootstrap.c runner.elf
 	\$(CC) \$(CFLAGS) -c -o \$@ bootstrap.c
@@ -192,7 +182,7 @@ notify.o: notify.c
 	\$(CC) \$(CFLAGS) -c -o \$@ notify.c
 
 runner.elf: runner.o runner_plan.o inflate.o browser_close.o shellcore_guard.o \$(EXTRA_RUNNER_OBJS) elfldr.o pt.o notify.o
-	\$(CC) -o \$@ \$^ -lSceUserService \$(EXTRA_RUNNER_LIBS)
+	\$(CC) -o \$@ \$^ -lSceUserService
 	\$(STRIP) \$@
 
 bootstrap.elf: bootstrap.o elfldr.o pt.o notify.o

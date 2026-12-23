@@ -18,7 +18,7 @@ WebKit exploits are usually loaded by pointing your PS5's DNS at a third-party s
 
 - **Self-contained cache, no third-party DNS.** After a one-time install, all files live in the console's local HTML5 AppCache. No external host is needed.
 - **Fully offline after setup.** Once installed, launch **Nano JB** from your PS5 homescreen — no PC, DNS server, or internet connection required (Wobkot Relapse runs fully offline).
-- **Silent, one-shot execution.** Embeds pinned, SHA-256-verified **kstuff-ng**, **ShadowMountPlus**, and **nanoDNS** compressed inside a disposable runner. Opening **Nano JB** runs the WebKit exploit on a blank screen, closes the browser back to Home, applies a RAM-only `SceShellCore` crash guard, spawns all three payloads in order, and ensures your active PS5 network profile uses `127.0.0.1` (`nanoDNS`) immediately without rebooting.
+- **Silent, one-shot execution.** Embeds pinned, SHA-256-verified **kstuff-ng**, **ShadowMountPlus**, and **nanoDNS** compressed inside a disposable runner. Opening **Nano JB** runs the WebKit exploit on a blank screen, closes the browser back to Home, applies a RAM-only `SceShellCore` crash guard, and spawns all three payloads in order. Local DNS (`127.0.0.1` for `nanoDNS`) is configured once during installation and is not overwritten on subsequent launches, so any custom PS5 DNS settings you change later are preserved.
 - **Automatic Nano Store companion install.** When you run the **Nano JB** installer (via User's Guide DNS or `elfldr`), it checks `/user/app/WKMG00001` and automatically installs or upgrades **[PS5 Nano Store](https://github.com/victorgmbraga/ps5-nano-store)** offline from a pinned, SHA-256-verified copy embedded in the installer (skipping automatically if an equal or newer **Nano Store** is already installed so it never downgrades).
 - **Clean Games-tab integration.** Placed first in the **Games** tab (`displayLocation = 138`, `sortPriority = 50`) and hides itself strictly in `SceShellUI` RAM once running, reappearing automatically after a reboot without modifying `app.db` or overwriting the HomeUI fast-boot cache.
 - **Isolated and coexists with upstream.** Uses its own PS5 Title ID (`WKKS00001`) and loopback AppCache port (`18182`), coexisting cleanly alongside **Nano Store** (`WKMG00001` / `18191`) and upstream `WebKit Autoloader` (`WKAL00001` / `18181`).
@@ -31,7 +31,7 @@ A single pre-built installer ELF (`nano-jb_vN.elf`) is published on the [Release
 
 | Homescreen Shortcut | Tab / Placement | Title ID / Port | Bundled Payloads / Behavior |
 |---|---|---|---|
-| **Nano JB** | Games tab *(1st slot, RAM-only auto-hide)* | `WKKS00001` / `:18182` | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` *(auto-sets PS5 DNS to `127.0.0.1`)* |
+| **Nano JB** | Games tab *(1st slot, RAM-only auto-hide)* | `WKKS00001` / `:18182` | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` *(sets PS5 DNS to `127.0.0.1` on install)* |
 | **Nano Store** *(auto-installed companion)* | Media tab | `WKMG00001` / `:18191` | [PS5 Nano Store](https://github.com/victorgmbraga/ps5-nano-store) on-console app store (`127.0.0.1:18199`) to install, update, or uninstall utility shortcuts (`ELF Loader`, `FTP`, `SMB`, `Web Server`, `File Manager`, `PS5Save`, `PSWloader`, `PS5 Linux`) and **Nano JB** |
 
 > Looking for Payload Manager, `autoload.txt`, or a PC-hosted first install? See [itsPLK/ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader).
@@ -65,7 +65,7 @@ Installs **Nano JB** (`kstuff-ng + ShadowMountPlus + nanoDNS`) **and** **Nano St
 
 After the one-time install, launch **Nano JB** from the **Games** tab.
 
-The browser stays intentionally blank during execution, runs Wobkot Relapse, closes back to Home, starts `kstuff-ng` → `ShadowMountPlus` → `nanoDNS` in order, ensures DNS `127.0.0.1` is active, and hides the tile in `SceShellUI` RAM until the next reboot.
+The browser stays intentionally blank during execution, runs Wobkot Relapse, closes back to Home, starts `kstuff-ng` → `ShadowMountPlus` → `nanoDNS` in order, and hides the tile in `SceShellUI` RAM until the next reboot (without modifying your PS5 DNS settings on subsequent launches).
 
 ## Security & Hardening
 

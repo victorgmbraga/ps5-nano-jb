@@ -34,7 +34,23 @@ def main():
         )
         subprocess.run([binary], check=True)
 
-    print("Local DNS checks passed: NET_01_10 key math, idempotent RegMgr writes, secondary DNS leak guard, immediate kernel update and partial-failure isolation.")
+    # Verify DNS configuration runs only during installation (src/http_server.c)
+    # and is NOT invoked or linked into the homescreen launcher.
+    with open(os.path.join(ROOT, "src", "http_server.c"), encoding="utf-8") as f:
+        http_src = f.read()
+    if "wkal_local_dns_apply(" not in http_src:
+        raise AssertionError("src/http_server.c must apply local DNS during /install")
+
+    for rel_path in ("launcher/runner.c", "tools/build_launcher.sh"):
+        with open(os.path.join(ROOT, rel_path), encoding="utf-8") as f:
+            txt = f.read()
+        for forbidden in ("local_dns", "WKAL_CONFIGURE_LOCAL_DNS", "PROFILE_CONFIGURE_LOCAL_DNS"):
+            if forbidden in txt:
+                raise AssertionError(
+                    f"{rel_path} must not touch local DNS on launch (found {forbidden!r})"
+                )
+
+    print("Local DNS checks passed: NET_01_10 key math, idempotent RegMgr writes, secondary DNS leak guard, immediate kernel update, partial-failure isolation, and install-only scope.")
 
 
 if __name__ == "__main__":

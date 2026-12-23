@@ -43,8 +43,9 @@ The homescreen page runs `frontend/autoloader/app.js` directly:
    signature-based `SceShellCore` service-ID whitespace guard in RAM, waits
    briefly for WebKit/kernel memory pressure to settle, and then executes the
    unified payload plan (`launcher/runner_plan.c`):
-   `kstuff.elf` → `shadowmountplus.elf` → `nanodns.elf`, followed by
-   `wkal_local_dns_apply()` (`src/local_dns.c`).
+   `kstuff.elf` → `shadowmountplus.elf` → `nanodns.elf`. (Local DNS `127.0.0.1`
+   configuration is performed once during installation, not on every launch, so
+   any manual PS5 DNS settings are preserved across reboots.)
 
    Each ELF is stored raw-DEFLATE compressed inside `runner.elf` (keeping
    AppCache, WebKit heap, and `SceRedisServer` mappings lean) and inflated one
@@ -81,7 +82,10 @@ The installation and dispatch flow is fully automated:
    `sort_priority = 50` (first slot), the installer also synchronizes only
    `WKKS00001`'s rows in `app.db` and `appinfo.db` (`src/home_placement.c`)
    using a pinned Public Domain SQLite amalgamation downloaded on demand
-   (`tools/download_sqlite.sh`).
+   (`tools/download_sqlite.sh`). When `configure_local_dns` is enabled, `/install`
+   also calls `wkal_local_dns_apply()` (`src/local_dns.c`) once to configure the
+   active `NET_01_10` profile and kernel resolver to `127.0.0.1` for `nanoDNS`
+   without touching DNS on later homescreen launches.
 5. On subsequent launches from the homescreen, the pointer page (`/app/index.html`)
    checks cache completeness and navigates directly to `/app/<version>/index.html`.
 
