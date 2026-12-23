@@ -459,6 +459,13 @@ def load_profile(profile_spec=None, env=None):
     )
     hide_after_launch = _parse_bool(hide_raw, "hide_after_launch")
 
+    local_dns_raw = (
+        env.get("CONFIGURE_LOCAL_DNS")
+        if env.get("CONFIGURE_LOCAL_DNS") not in (None, "")
+        else raw.get("configure_local_dns", False)
+    )
+    configure_local_dns = _parse_bool(local_dns_raw, "configure_local_dns")
+
     deps_dir = os.path.join(REPO, "build", "deps", profile_id)
     launcher_name = f"{profile_id}-launcher.elf"
     launcher_bin = os.path.join(deps_dir, launcher_name)
@@ -500,6 +507,7 @@ def load_profile(profile_spec=None, env=None):
         "display_location": display_location,
         "sort_priority": sort_priority,
         "hide_after_launch": hide_after_launch,
+        "configure_local_dns": configure_local_dns,
         "deps_dir": deps_dir,
         "deps_stamp": deps_stamp,
         "launcher_name": launcher_name,
@@ -533,6 +541,7 @@ def header_text(profile):
         f'#define WKAL_DISPLAY_LOCATION {profile["display_location"] or 0}\n'
         f'#define WKAL_SORT_PRIORITY {profile["sort_priority"] or 0}\n'
         f'#define WKAL_HIDE_AFTER_LAUNCH {1 if profile["hide_after_launch"] else 0}\n'
+        f'#define WKAL_CONFIGURE_LOCAL_DNS {1 if profile["configure_local_dns"] else 0}\n'
     )
 
 
@@ -572,6 +581,7 @@ def flat_fields(profile):
         "sort_priority": str(profile["sort_priority"] or 0),
         "home_placement": "1" if (profile["display_location"] or profile["sort_priority"]) else "0",
         "hide_after_launch": "1" if profile["hide_after_launch"] else "0",
+        "configure_local_dns": "1" if profile["configure_local_dns"] else "0",
         "deps_dir": profile["deps_dir"],
         "deps_stamp": profile["deps_stamp"],
         "launcher_name": profile["launcher_name"],
@@ -608,6 +618,7 @@ def make_vars_text(profile):
         f"PROFILE_DISPLAY_LOCATION := {mk_escape(fields['display_location'])}\n"
         f"PROFILE_SORT_PRIORITY := {mk_escape(fields['sort_priority'])}\n"
         f"PROFILE_HOME_PLACEMENT := {mk_escape(fields['home_placement'])}\n"
+        f"PROFILE_CONFIGURE_LOCAL_DNS := {mk_escape(fields['configure_local_dns'])}\n"
     )
 
 

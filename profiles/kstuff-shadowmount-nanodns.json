@@ -10,6 +10,7 @@
   "display_location": 138,
   "sort_priority": 50,
   "hide_after_launch": true,
+  "configure_local_dns": true,
   "payloads": [
     {
       "name": "kstuff-ng",

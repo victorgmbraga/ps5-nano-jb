@@ -16,6 +16,7 @@
 #include "inflate.h"
 #include "app_installer.h"
 #include "home_placement.h"
+#include "local_dns.h"
 #include "webkit_cleaner.h"
 #include "simulate_corrupt.h"
 
@@ -170,6 +171,20 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
             } else {
                 installer_log("[WKALI] Warning: homescreen placement update failed (%d); app still installed.\n",
                               hp_rc);
+            }
+#endif
+#if WKAL_CONFIGURE_LOCAL_DNS
+            wkal_local_dns_result_t dns_res;
+            int dns_rc = wkal_local_dns_apply(&dns_res);
+            if (dns_rc == WKAL_LOCAL_DNS_APPLIED) {
+                installer_log("[WKALI] Configured PS5 DNS to 127.0.0.1 (slot=%d, reg=%d, kern=%d).\n",
+                              dns_res.slot, dns_res.regmgr_status, dns_res.kernel_status);
+            } else if (dns_rc == WKAL_LOCAL_DNS_UNCHANGED) {
+                installer_log("[WKALI] PS5 DNS already set to 127.0.0.1 (slot=%d).\n", dns_res.slot);
+            } else {
+                installer_log("[WKALI] Warning: local DNS update returned %d (slot=%d, reg_err=0x%x, kern_err=0x%x).\n",
+                              dns_rc, dns_res.slot,
+                              (unsigned)dns_res.regmgr_err, (unsigned)dns_res.kernel_err);
             }
 #endif
             installer_log("[WKALI] App installed. Stopping server...\n");

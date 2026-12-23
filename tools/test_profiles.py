@@ -55,6 +55,7 @@ def main():
     require(default["display_location"] == 138, f"unexpected display_location: {default['display_location']}")
     require(default["sort_priority"] == 50, f"unexpected sort_priority: {default['sort_priority']}")
     require(default["hide_after_launch"] is True, "kstuff-ng must enable hide_after_launch")
+    require(default["configure_local_dns"] is False, "kstuff-ng must not enable configure_local_dns")
     require(len(default["payloads"]) == 1, "kstuff-ng must have 1 payload")
 
     ks_sm = profile_config.load_profile("kstuff-shadowmount", env={})
@@ -64,6 +65,7 @@ def main():
             "kstuff-shadowmount must share kstuff-ng PS5 identity")
     require(ks_sm["display_location"] == 138 and ks_sm["sort_priority"] == 50 and ks_sm["hide_after_launch"] is True,
             "kstuff-shadowmount must inherit Games-tab placement and auto-hide")
+    require(ks_sm["configure_local_dns"] is False, "kstuff-shadowmount must not enable configure_local_dns")
     require(ks_sm["elf_prefix"] == "nano-jb-kstuff-shadowmount", "unexpected kstuff-shadowmount elf_prefix")
     require(len(ks_sm["payloads"]) == 2, f"expected 2 payloads, got {len(ks_sm['payloads'])}")
     require(ks_sm["payloads"][0]["process_name"] == "kstuff.elf" and ks_sm["payloads"][0]["delay_after_ms"] == 1500,
@@ -83,6 +85,8 @@ def main():
             "kstuff-shadowmount-nanodns must share kstuff-ng PS5 identity")
     require(ks_sm_dns["display_location"] == 138 and ks_sm_dns["sort_priority"] == 50 and ks_sm_dns["hide_after_launch"] is True,
             "kstuff-shadowmount-nanodns must inherit Games-tab placement and auto-hide")
+    require(ks_sm_dns["configure_local_dns"] is True,
+            "kstuff-shadowmount-nanodns must enable configure_local_dns")
     require(ks_sm_dns["elf_prefix"] == "nano-jb-kstuff-shadowmount-nanodns",
             "unexpected kstuff-shadowmount-nanodns elf_prefix")
     require(len(ks_sm_dns["payloads"]) == 3, f"expected 3 payloads, got {len(ks_sm_dns['payloads'])}")
@@ -99,6 +103,12 @@ def main():
     require(overridden["hide_after_launch"] is False, "HIDE_AFTER_LAUNCH=0 env override failed")
     require(overridden["display_location"] is None, "DISPLAY_LOCATION=0 env override failed")
     require(overridden["sort_priority"] is None, "SORT_PRIORITY=0 env override failed")
+
+    overridden_dns = profile_config.load_profile(
+        "kstuff-shadowmount-nanodns",
+        env={"CONFIGURE_LOCAL_DNS": "0"},
+    )
+    require(overridden_dns["configure_local_dns"] is False, "CONFIGURE_LOCAL_DNS=0 env override failed")
 
     # Verify default kstuff-ng param.json includes displayLocation=138
     kstuff_param = json.loads(gen_version.render_param_json(default, {"title": "0.9.1", "custom": ""}).decode("utf-8"))
@@ -172,6 +182,7 @@ def main():
             "#define WKAL_DISPLAY_LOCATION 0",
             "#define WKAL_SORT_PRIORITY 0",
             "#define WKAL_HIDE_AFTER_LAUNCH 0",
+            "#define WKAL_CONFIGURE_LOCAL_DNS 0",
         ):
             require(snippet in hdr, f"missing in generated wkali_profile.h: {snippet}")
 
@@ -369,6 +380,10 @@ def main():
         expect_profile_error(
             lambda: profile_config.load_profile(write_variant("bad_hide.json", lambda d: d.update(hide_after_launch="maybe")), env={}),
             "invalid hide_after_launch",
+        )
+        expect_profile_error(
+            lambda: profile_config.load_profile(write_variant("bad_local_dns.json", lambda d: d.update(configure_local_dns="maybe")), env={}),
+            "invalid configure_local_dns",
         )
         expect_profile_error(
             lambda: profile_config.load_profile(write_variant("bad_disp.json", lambda d: d.update(display_location=70000)), env={}),

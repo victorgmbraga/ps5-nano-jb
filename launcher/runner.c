@@ -41,9 +41,16 @@
 #define WKAL_HIDE_AFTER_LAUNCH 0
 #endif
 
+#ifndef WKAL_CONFIGURE_LOCAL_DNS
+#define WKAL_CONFIGURE_LOCAL_DNS 0
+#endif
+
 #include "asset.h"
 #include "browser_close.h"
 #include "elfldr.h"
+#if WKAL_CONFIGURE_LOCAL_DNS
+#include "local_dns.h"
+#endif
 #include "log.h"
 #include "runner_plan.h"
 #include "shellcore_guard.h"
@@ -120,6 +127,22 @@ static void wait_for_browser_settle(void) {
   }
 }
 
+#if WKAL_CONFIGURE_LOCAL_DNS
+static void apply_local_dns(void) {
+  wkal_local_dns_result_t dns_res;
+  int rc = wkal_local_dns_apply(&dns_res);
+  if (rc == WKAL_LOCAL_DNS_APPLIED) {
+    LOG_PUTS("Configured PS5 DNS to 127.0.0.1 for nanoDNS");
+  } else if (rc == WKAL_LOCAL_DNS_UNCHANGED) {
+    LOG_PUTS("PS5 DNS already configured for local nanoDNS");
+  } else if (rc == WKAL_LOCAL_DNS_PARTIAL) {
+    LOG_PUTS("Warning: partial local DNS update (127.0.0.1)");
+  } else {
+    LOG_PUTS("Warning: unable to configure local DNS (127.0.0.1)");
+  }
+}
+#endif
+
 int main(void) {
   pid_t mypid = getpid();
 
@@ -140,6 +163,9 @@ int main(void) {
                               WKAL_RUNNER_PAYLOAD_COUNT,
                               &ps5_runner_ops)) {
     LOG_PUTS("All profile payloads are already running");
+#if WKAL_CONFIGURE_LOCAL_DNS
+    apply_local_dns();
+#endif
 #if WKAL_HIDE_AFTER_LAUNCH
     (void)wkal_shellui_hide_apply(WKAL_TITLE_ID);
 #endif
@@ -151,6 +177,12 @@ int main(void) {
   int payload_ok = wkal_runner_execute(wkal_runner_payloads,
                                        WKAL_RUNNER_PAYLOAD_COUNT,
                                        &ps5_runner_ops);
+
+#if WKAL_CONFIGURE_LOCAL_DNS
+  if (payload_ok) {
+    apply_local_dns();
+  }
+#endif
 
 #if WKAL_HIDE_AFTER_LAUNCH
   /* Hide the shortcut strictly in SceShellUI RAM only after every required

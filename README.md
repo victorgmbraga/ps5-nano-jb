@@ -34,7 +34,7 @@ All three variants share the exact same PS5 identity (`WKKS00001`, AppCache port
 |---|---|---|---|
 | `kstuff-ng` *(default)* | `nano-jb-kstuff-ng_vN.elf` | **Nano JB** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` |
 | `kstuff-shadowmount` | `nano-jb-kstuff-shadowmount_vN.elf` | **Nano JB** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` |
-| `kstuff-shadowmount-nanodns` | `nano-jb-kstuff-shadowmount-nanodns_vN.elf` | **Nano JB** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` |
+| `kstuff-shadowmount-nanodns` | `nano-jb-kstuff-shadowmount-nanodns_vN.elf` | **Nano JB** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` *(auto-sets PS5 DNS to `127.0.0.1`)* |
 
 > Looking for additional Media-tab utility shortcuts (FTP, SMB, Web Server, PS5 Linux, PSWloader, etc.) or the on-console online Manager? See [victorgmbraga/ps5-nano-loader](https://github.com/victorgmbraga/ps5-nano-loader).
 > Looking for Payload Manager, `autoload.txt`, or a first install without an existing jailbreak? See [itsPLK/ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader).
@@ -49,8 +49,8 @@ Installs the full combo (**kstuff-ng + ShadowMountPlus + nanoDNS**) directly fro
    - **Primary DNS:** `147.224.218.57`
    - **Secondary DNS:** `0.0.0.0`
 2. Open **Settings → User's Guide, Health and Safety, and Other Information → User's Guide**.
-3. A minimal 5-second countdown appears (with a **Cancel** button if opened by mistake), then the installer runs automatically, caches the offline **Nano JB** shortcut, closes the browser, and shows a completion notification.
-4. **Reboot once** (and restore **Automatic DNS** if desired — the shortcut works 100% offline from the **1st slot of the Games tab**).
+3. A minimal 5-second countdown appears (with a **Cancel** button if opened by mistake), then the installer runs automatically, caches the offline **Nano JB** shortcut, configures your active PS5 network profile to DNS `127.0.0.1` (for `nanoDNS`), closes the browser, and shows a completion notification.
+4. **Reboot once** and launch **Nano JB** from the **1st slot of the Games tab** (the shortcut works 100% offline, starts `nanoDNS` on `127.0.0.1`, and ensures the kernel and active network profile use `127.0.0.1` immediately without needing a reboot).
 
 *(Want to self-host the closed DNS server on your own VPS? See [dns-host/README.md](dns-host/README.md).)*
 

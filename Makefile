@@ -63,6 +63,10 @@ SRCS += src/home_placement.c
 CFLAGS += -I$(SQLITE_DIR)
 EXTRA_ELF_OBJS += $(SQLITE_OBJ)
 endif
+ifeq ($(PROFILE_CONFIGURE_LOCAL_DNS),1)
+SRCS += src/local_dns.c
+LIBS += -lSceNet -lSceRegMgr
+endif
 
 all: $(ELF)
 
@@ -85,6 +89,7 @@ test:
 	$(PYTHON) tools/test_shellcore_guard.py
 	$(PYTHON) tools/test_shellui_hide.py
 	$(PYTHON) tools/test_home_placement.py
+	$(PYTHON) tools/test_local_dns.py
 	node tools/test_installer.js
 	node tools/test_selection_flow.js
 
@@ -108,7 +113,7 @@ $(PAYLOAD_BINS): $(PAYLOAD_DEPS_STAMP)
 	@test -s $@ || ./tools/download_deps.sh
 	@test -s $@
 
-$(PAYLOAD_LAUNCHER): $(PAYLOAD_BINS) $(PROFILE_HEADER) $(INSTALLER_COMMON)/inflate.c $(INSTALLER_COMMON)/inflate.h launcher/bootstrap.c launcher/runner.c launcher/runner_plan.c include/runner_plan.h launcher/shellcore_guard.c include/shellcore_guard.h launcher/shellui_hide.c launcher/shellui_hide_hooks.c launcher/shellui_hide_boot.S launcher/shellui_hide.ld include/shellui_hide.h include/shellui_hide_shared.h src/browser_close.c include/browser_close.h tools/build_launcher.sh $(wildcard third_party/ps5-elfldr/*.c third_party/ps5-elfldr/*.h)
+$(PAYLOAD_LAUNCHER): $(PAYLOAD_BINS) $(PROFILE_HEADER) $(INSTALLER_COMMON)/inflate.c $(INSTALLER_COMMON)/inflate.h launcher/bootstrap.c launcher/runner.c launcher/runner_plan.c include/runner_plan.h launcher/shellcore_guard.c include/shellcore_guard.h launcher/shellui_hide.c launcher/shellui_hide_hooks.c launcher/shellui_hide_boot.S launcher/shellui_hide.ld include/shellui_hide.h include/shellui_hide_shared.h src/browser_close.c include/browser_close.h src/local_dns.c include/local_dns.h tools/build_launcher.sh $(wildcard third_party/ps5-elfldr/*.c third_party/ps5-elfldr/*.h)
 	./tools/build_launcher.sh
 
 # Homescreen page: the profile's payload is embedded in the one-shot launcher,
