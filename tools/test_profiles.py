@@ -45,7 +45,7 @@ def main():
     require(checked_in_ids == expected_ids, f"unexpected checked-in profiles: {sorted(checked_in_ids)}")
 
     default = profile_config.load_profile("kstuff-ng", env={})
-    require(default["app_name"] == "kstuff-ng", f"unexpected app_name: {default['app_name']}")
+    require(default["app_name"] == "Nano JB", f"unexpected app_name: {default['app_name']}")
     require(default["title_id"] == "WKKS00001", f"unexpected title_id: {default['title_id']}")
     require(default["port"] == 18182, f"unexpected port: {default['port']}")
     require(default["thread_name"] == "wkks.elf", f"unexpected thread_name: {default['thread_name']}")
@@ -58,6 +58,7 @@ def main():
     require(len(default["payloads"]) == 1, "kstuff-ng must have 1 payload")
 
     ks_sm = profile_config.load_profile("kstuff-shadowmount", env={})
+    require(ks_sm["app_name"] == "Nano JB", f"unexpected app_name: {ks_sm['app_name']}")
     require(ks_sm["variant_of"] == "kstuff-ng", "kstuff-shadowmount must be a variant of kstuff-ng")
     require(ks_sm["title_id"] == "WKKS00001" and ks_sm["port"] == 18182 and ks_sm["thread_name"] == "wkks.elf",
             "kstuff-shadowmount must share kstuff-ng PS5 identity")
@@ -76,6 +77,7 @@ def main():
     )
 
     ks_sm_dns = profile_config.load_profile("kstuff-shadowmount-nanodns", env={})
+    require(ks_sm_dns["app_name"] == "Nano JB", f"unexpected app_name: {ks_sm_dns['app_name']}")
     require(ks_sm_dns["variant_of"] == "kstuff-ng", "kstuff-shadowmount-nanodns must be a variant of kstuff-ng")
     require(ks_sm_dns["title_id"] == "WKKS00001" and ks_sm_dns["port"] == 18182 and ks_sm_dns["thread_name"] == "wkks.elf",
             "kstuff-shadowmount-nanodns must share kstuff-ng PS5 identity")

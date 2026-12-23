@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nano JB Installer</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      color: #f0f0f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .wrap {
+      display: -webkit-flex;
+      display: flex;
+      -webkit-align-items: center;
+      align-items: center;
+      -webkit-justify-content: center;
+      justify-content: center;
+      min-height: 100%;
+      padding: 24px;
+    }
+    .box {
+      width: 100%;
+      max-width: 480px;
+      text-align: center;
+    }
+    h1 {
+      margin: 0 0 6px 0;
+      font-size: 28px;
+      font-weight: 700;
+      color: #fff;
+    }
+    .sub {
+      margin: 0 0 28px 0;
+      font-size: 14px;
+      color: #888;
+    }
+    .timer {
+      font-size: 64px;
+      font-weight: 700;
+      line-height: 1;
+      color: #fff;
+      margin: 0 0 14px 0;
+    }
+    .msg {
+      margin: 0 0 28px 0;
+      font-size: 16px;
+      color: #ccc;
+    }
+    .btn-cancel {
+      min-width: 156px;
+      padding: 13px 24px;
+      border-radius: 8px;
+      border: 1px solid #993838;
+      background: #2b1014;
+      color: #fecaca;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-cancel:focus, .btn-cancel:hover {
+      outline: 2px solid #f87171;
+      outline-offset: 2px;
+      background: #45171d;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="box">
+      <h1>Nano JB</h1>
+      <p class="sub">[[VARIANT_SUMMARY]] &middot; [[VERSION]]</p>
+      <div id="timer" class="timer">5</div>
+      <p id="msg" class="msg">Starting installation in 5 seconds...</p>
+      <button type="button" id="btnCancel" class="btn-cancel">Cancel</button>
+    </div>
+  </div>
+  <script>
+  (function () {
+    'use strict';
+    var left = 5;
+    var cancelled = false;
+    var started = false;
+    var timerEl = document.getElementById('timer');
+    var msgEl = document.getElementById('msg');
+    var btnCancel = document.getElementById('btnCancel');
+
+    function launch() {
+      if (cancelled || started) return;
+      started = true;
+      clearInterval(iv);
+      timerEl.textContent = '...';
+      msgEl.textContent = 'Starting installer...';
+      btnCancel.className = 'btn-cancel hidden';
+      window.location.replace('/run/index.html');
+    }
+
+    var iv = setInterval(function () {
+      if (cancelled) return;
+      left -= 1;
+      if (left <= 0) {
+        launch();
+        return;
+      }
+      timerEl.textContent = String(left);
+      msgEl.textContent = 'Starting installation in ' + left + (left === 1 ? ' second...' : ' seconds...');
+    }, 1000);
+
+    btnCancel.onclick = function () {
+      cancelled = true;
+      clearInterval(iv);
+      timerEl.textContent = '×';
+      timerEl.style.color = '#f87171';
+      msgEl.textContent = 'Installation cancelled. You can close this page.';
+      btnCancel.className = 'btn-cancel hidden';
+    };
+
+    try { btnCancel.focus(); } catch (_) {}
+  })();
+  </script>
+</body>
+</html>

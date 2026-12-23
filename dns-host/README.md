@@ -1,6 +1,6 @@
 # PS5 Nano JB Public DNS Host
 
-Self-contained Docker stack (`CoreDNS` + `nginx`) that serves the **PS5 Nano JB** full combo (`kstuff-shadowmount-nanodns`: `kstuff-ng` + `ShadowMountPlus` + `nanoDNS`) directly at the web root for **Settings → User's Guide** without an intermediate menu.
+Self-contained Docker stack (`CoreDNS` + `nginx`) that shows a lightweight 5-second cancelable countdown screen at **Settings → User's Guide** and then launches the **Nano JB** full combo (`kstuff-shadowmount-nanodns`: `kstuff-ng` + `ShadowMountPlus` + `nanoDNS`) installer from a clean `/run/index.html` context.
 
 ## Security Model (Zero Upstream DNS)
 

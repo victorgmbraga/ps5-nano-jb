@@ -14,7 +14,7 @@ if ! [[ "$SERVER_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     exit 1
 fi
 
-if [ ! -f site/index.html ] || ! ls site/shared/dns-*-launcher.elf >/dev/null 2>&1; then
+if [ ! -f site/index.html ] || [ ! -f site/run/index.html ] || ! ls site/run/shared/dns-*-launcher.elf >/dev/null 2>&1; then
     echo "Error: site/ is missing built PS5 Nano JB files. Run ./dns-host/build_site.sh first." >&2
     exit 1
 fi

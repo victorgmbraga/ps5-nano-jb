@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Build the static PS5 User's Guide site (dns-host/site/) serving a single
-# PS5 Nano JB variant directly at the web root (default: kstuff-shadowmount-nanodns).
+# Build the static PS5 User's Guide site (dns-host/site/) with a lightweight
+# 5-second cancelable countdown at /index.html that redirects to /run/index.html
+# for a clean WebKit execution context (default: kstuff-shadowmount-nanodns).
 #
 # Usage:
 #   ./dns-host/build_site.sh                                # latest release, full combo
-#   ./dns-host/build_site.sh --tag v2                       # specific release tag
-#   ./dns-host/build_site.sh --variant kstuff-ng --tag v2   # alternate variant
+#   ./dns-host/build_site.sh --tag v4                       # specific release tag
+#   ./dns-host/build_site.sh --variant kstuff-ng --tag v4   # alternate variant
 #   ./dns-host/build_site.sh --elf-dir /dir                 # local pre-built ELF
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DNS_DIR="$ROOT/dns-host"
 SITE_DIR="$DNS_DIR/site"
+RUN_DIR="$SITE_DIR/run"
 IMAGE_NAME="${PS5_SDK_IMAGE:-ps5-nano-jb-sdk}"
 REPO="${GITHUB_REPOSITORY:-victorgmbraga/ps5-nano-jb}"
 
@@ -68,14 +70,14 @@ if ! docker --version 2>/dev/null | grep -qi podman; then
 fi
 
 rm -rf "$SITE_DIR"
-mkdir -p "$SITE_DIR"
+mkdir -p "$RUN_DIR"
 
 profile_id="dns-${VARIANT}"
 tmp_prof="$WORK/${profile_id}.json"
 cat > "$tmp_prof" <<EOF
 {
   "id": "${profile_id}",
-  "app_name": "PS5 Nano JB (${VARIANT})",
+  "app_name": "Nano JB",
   "title_id": "WKKS00001",
   "port": 18182,
   "thread_name": "wkks.elf",
@@ -83,7 +85,7 @@ cat > "$tmp_prof" <<EOF
   "icon": "assets/kstuff-ng-icon.svg",
   "hide_after_launch": false,
   "payload": {
-    "name": "PS5 Nano JB ${VARIANT}",
+    "name": "Nano JB ${VARIANT}",
     "process_name": "wkks.elf",
     "path": "${elf_rel}",
     "deduplicate": false,
@@ -93,7 +95,7 @@ cat > "$tmp_prof" <<EOF
 EOF
 
 prof_rel="${tmp_prof#"$ROOT/"}"
-echo "=== Staging direct DNS installer page for ${VARIANT} (${TAG}) ==="
+echo "=== Staging DNS installer page for ${VARIANT} (${TAG}) ==="
 docker run --rm "${USER_ARGS[@]}" \
     -e "PROFILE=${prof_rel}" \
     -e "BUILD_VERSION=${VERSION}" \
@@ -102,7 +104,7 @@ docker run --rm "${USER_ARGS[@]}" \
         ./tools/download_deps.sh
         ./tools/build_launcher.sh
         python3 tools/build_modular_page.py \
-            --output-dir 'dns-host/site' \
+            --output-dir 'dns-host/site/run' \
             --loader-dir third_party/ps5-webkit-remote-loader \
             --version '${VERSION}' \
             --elfldr-name '${profile_id}-launcher.elf' \
@@ -112,5 +114,25 @@ docker run --rm "${USER_ARGS[@]}" \
 
 rm -f "$ROOT/include/wkali_profile.h"
 
-echo "Built direct PS5 Nano JB DNS site (${VARIANT} ${TAG}) into $SITE_DIR:"
-du -sh "$SITE_DIR"
+# Render lightweight 5-second cancelable countdown page at site/index.html
+python3 - "$ROOT" "$DNS_DIR/countdown.html" "$SITE_DIR/index.html" "$VARIANT" "$TAG" <<'PY'
+import json, os, sys
+
+root, tmpl_path, out_path, variant, tag = sys.argv[1:6]
+prof_path = os.path.join(root, "profiles", f"{variant}.json")
+if os.path.isfile(prof_path):
+    prof = json.load(open(prof_path, encoding="utf-8"))
+    items = prof.get("payloads") or ([prof["payload"]] if "payload" in prof else [])
+    summary = " + ".join(item["name"] for item in items)
+else:
+    summary = variant
+
+html = open(tmpl_path, encoding="utf-8").read()
+html = html.replace("[[VARIANT_SUMMARY]]", summary).replace("[[VERSION]]", tag)
+with open(out_path, "w", encoding="utf-8") as f:
+    f.write(html)
+print(f"Rendered lightweight countdown {out_path} ({len(html)} bytes)")
+PY
+
+echo "Built PS5 Nano JB DNS site (${VARIANT} ${TAG}) into $SITE_DIR:"
+du -sh "$SITE_DIR" "$RUN_DIR"

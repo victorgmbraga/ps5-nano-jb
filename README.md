@@ -32,9 +32,9 @@ All three variants share the exact same PS5 identity (`WKKS00001`, AppCache port
 
 | Variant (`PROFILE=`) | Release ELF | Homescreen Label | Sequential Payloads |
 |---|---|---|---|
-| `kstuff-ng` *(default)* | `nano-jb-kstuff-ng_vN.elf` | **kstuff-ng** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` |
-| `kstuff-shadowmount` | `nano-jb-kstuff-shadowmount_vN.elf` | **kstuff-ng + SM+** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` |
-| `kstuff-shadowmount-nanodns` | `nano-jb-kstuff-shadowmount-nanodns_vN.elf` | **kstuff-ng + SM+ + DNS** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` |
+| `kstuff-ng` *(default)* | `nano-jb-kstuff-ng_vN.elf` | **Nano JB** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` |
+| `kstuff-shadowmount` | `nano-jb-kstuff-shadowmount_vN.elf` | **Nano JB** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` |
+| `kstuff-shadowmount-nanodns` | `nano-jb-kstuff-shadowmount-nanodns_vN.elf` | **Nano JB** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` |
 
 > Looking for additional Media-tab utility shortcuts (FTP, SMB, Web Server, PS5 Linux, PSWloader, etc.) or the on-console online Manager? See [victorgmbraga/ps5-nano-loader](https://github.com/victorgmbraga/ps5-nano-loader).
 > Looking for Payload Manager, `autoload.txt`, or a first install without an existing jailbreak? See [itsPLK/ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader).
@@ -49,7 +49,7 @@ Installs the full combo (**kstuff-ng + ShadowMountPlus + nanoDNS**) directly fro
    - **Primary DNS:** `147.224.218.57`
    - **Secondary DNS:** `0.0.0.0`
 2. Open **Settings → User's Guide, Health and Safety, and Other Information → User's Guide**.
-3. The installer runs automatically, caches the offline shortcut, closes the browser, and shows a completion notification.
+3. A minimal 5-second countdown appears (with a **Cancel** button if opened by mistake), then the installer runs automatically, caches the offline **Nano JB** shortcut, closes the browser, and shows a completion notification.
 4. **Reboot once** (and restore **Automatic DNS** if desired — the shortcut works 100% offline from the **1st slot of the Games tab**).
 
 *(Want to self-host the closed DNS server on your own VPS? See [dns-host/README.md](dns-host/README.md).)*
