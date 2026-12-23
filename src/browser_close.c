@@ -31,7 +31,8 @@ extern int sceUserServiceGetInitialUser(int *userId);
 #include "browser_close.h"
 
 #define WKAL_BROWSER_PROCESS "SceNKWebProcess"
-#define WKAL_SHELL_UI_UTIL_PRX "/system_ex/common_ex/lib/libSceShellUIUtil.sprx"
+#define WKAL_SHELL_UI_UTIL_PRX_EX "/system_ex/common_ex/lib/libSceShellUIUtil.sprx"
+#define WKAL_SHELL_UI_UTIL_PRX_SYS "/system/common/lib/libSceShellUIUtil.sprx"
 #define WKAL_HOME_URI "pshomeui:navigateToHome?bootCondition=psButton"
 
 typedef struct {
@@ -86,7 +87,16 @@ int wkal_close_browser(void) {
     int user_prio = 256;
     (void)sceUserServiceInitialize(&user_prio);
 
-    int mod = sceKernelLoadStartModule(WKAL_SHELL_UI_UTIL_PRX, 0, NULL, 0, NULL, NULL);
+    static const char *const k_prx_paths[] = {
+        WKAL_SHELL_UI_UTIL_PRX_EX,
+        WKAL_SHELL_UI_UTIL_PRX_SYS,
+    };
+    int mod = -1;
+    for (size_t i = 0; i < sizeof(k_prx_paths) / sizeof(k_prx_paths[0]); i++) {
+        mod = sceKernelLoadStartModule(k_prx_paths[i], 0, NULL, 0, NULL, NULL);
+        if (mod >= 0)
+            break;
+    }
     if (mod < 0)
         return -1;
 

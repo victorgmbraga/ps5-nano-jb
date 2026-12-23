@@ -140,9 +140,39 @@ static void test_chunked_scan_and_guards(void) {
   free(image);
 }
 
+static void test_exec_range_selection(void) {
+  uintptr_t s = 0, e = 0;
+
+  /* 1. Combined RX segment containing base (FW 11.60 layout). */
+  const struct wkal_scg_vma combined[] = {
+      {0x000100000ULL, 0x000200000ULL, 0},
+      {0x000400000ULL, 0x002000000ULL, 1},
+      {0x002000000ULL, 0x002500000ULL, 0},
+  };
+  assert(wkal_scg_select_exec_range(combined, 3, 0x000400000ULL, &s, &e) == 0);
+  assert(s == 0x000400000ULL && e == 0x002000000ULL);
+
+  /* 2. Split ELF layout: base in RO header VMA followed by adjacent RX .text. */
+  const struct wkal_scg_vma split[] = {
+      {0x000400000ULL, 0x000404000ULL, 0},
+      {0x000404000ULL, 0x002004000ULL, 1},
+      {0x002004000ULL, 0x002500000ULL, 0},
+  };
+  assert(wkal_scg_select_exec_range(split, 3, 0x000400000ULL, &s, &e) == 0);
+  assert(s == 0x000404000ULL && e == 0x002004000ULL);
+
+  /* 3. Disjoint RX mapping after large gap must NOT be treated as part of module. */
+  const struct wkal_scg_vma gapped[] = {
+      {0x000400000ULL, 0x000404000ULL, 0},
+      {0x000500000ULL, 0x000600000ULL, 1},
+  };
+  assert(wkal_scg_select_exec_range(gapped, 2, 0x000400000ULL, &s, &e) == -1);
+}
+
 int main(void) {
   test_direct_matches();
   test_chunked_scan_and_guards();
+  test_exec_range_selection();
   puts("shellcore_guard unit tests passed");
   return 0;
 }

@@ -54,15 +54,30 @@ static int join_path(char *out, size_t out_size, const char *dir,
     return 0;
 }
 
-/* Accept only a single flat filename inside appcache/ (no slashes, no dot-dirs). */
-static int is_safe_flat_filename(const char *name) {
-    if (!name || name[0] == '\0')
+/* Accept a safe relative path under appcache/ (flat filename or nested relative
+ * components without leading/trailing/empty segments, dot-dirs, or backslashes). */
+static int is_safe_rel_cache_path(const char *rel) {
+    if (!rel || rel[0] == '\0' || rel[0] == '/')
         return 0;
-    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
-        return 0;
-    for (const char *p = name; *p; p++) {
-        if (*p == '/' || *p == '\\')
+    const char *p = rel;
+    while (*p) {
+        const char *seg_start = p;
+        while (*p && *p != '/') {
+            if (*p == '\\')
+                return 0;
+            p++;
+        }
+        size_t seg_len = (size_t)(p - seg_start);
+        if (seg_len == 0)
             return 0;
+        if ((seg_len == 1 && seg_start[0] == '.') ||
+            (seg_len == 2 && seg_start[0] == '.' && seg_start[1] == '.'))
+            return 0;
+        if (*p == '/') {
+            p++;
+            if (*p == '\0')
+                return 0;
+        }
     }
     return 1;
 }
@@ -88,6 +103,59 @@ static int unlink_regular_file_if_present(const char *path) {
         return -1;
     }
     return 0;
+}
+
+/* Verify every intermediate directory component is a real directory (not a
+ * symlink) before unlinking the final regular file. */
+static int unlink_rel_regular_file_if_present(const char *base_dir,
+                                              const char *rel) {
+    if (!is_safe_rel_cache_path(rel))
+        return -1;
+
+    char cur[WKAL_CLEANER_MAX_PATH];
+    size_t base_len = strlen(base_dir);
+    if (base_len == 0 || base_len >= sizeof(cur))
+        return -1;
+    memcpy(cur, base_dir, base_len + 1);
+
+    const char *p = rel;
+    while (*p) {
+        const char *slash = strchr(p, '/');
+        if (!slash) {
+            char final_path[WKAL_CLEANER_MAX_PATH];
+            if (join_path(final_path, sizeof(final_path), cur, p) != 0)
+                return -1;
+            return unlink_regular_file_if_present(final_path);
+        }
+
+        size_t seg_len = (size_t)(slash - p);
+        size_t cur_len = strlen(cur);
+        if (cur_len + 1u + seg_len >= sizeof(cur)) {
+            installer_log(INSTALLER_LOG_PREFIX " Path too long under %s\n",
+                          base_dir);
+            return -1;
+        }
+        cur[cur_len] = '/';
+        memcpy(cur + cur_len + 1u, p, seg_len);
+        cur[cur_len + 1u + seg_len] = '\0';
+
+        struct stat st;
+        if (lstat(cur, &st) != 0) {
+            if (errno == ENOENT)
+                return 0;
+            installer_log(INSTALLER_LOG_PREFIX " Cannot inspect %s (errno=%d)\n",
+                          cur, errno);
+            return -1;
+        }
+        if (!S_ISDIR(st.st_mode)) {
+            installer_log(INSTALLER_LOG_PREFIX
+                          " Refusing to traverse non-directory %s\n",
+                          cur);
+            return -1;
+        }
+        p = slash + 1;
+    }
+    return -1;
 }
 
 static int remove_corrupt_appcache_db(const char *appcache_dir) {
@@ -197,20 +265,15 @@ static int cleanup_deleted_resources(sqlite3 *db, const char *appcache_dir,
         int safe_to_clear_row = 0;
         if (!rel || rel[0] == '\0') {
             safe_to_clear_row = 1;
-        } else if (!is_safe_flat_filename(rel)) {
+        } else if (!is_safe_rel_cache_path(rel)) {
             installer_log(INSTALLER_LOG_PREFIX
                           " Refusing unsafe DeletedCacheResources path: %s\n",
                           rel);
             had_file_err = 1;
+        } else if (unlink_rel_regular_file_if_present(appcache_dir, rel) == 0) {
+            safe_to_clear_row = 1;
         } else {
-            char file_path[WKAL_CLEANER_MAX_PATH];
-            if (join_path(file_path, sizeof(file_path), appcache_dir, rel) != 0) {
-                had_file_err = 1;
-            } else if (unlink_regular_file_if_present(file_path) == 0) {
-                safe_to_clear_row = 1;
-            } else {
-                had_file_err = 1;
-            }
+            had_file_err = 1;
         }
 
         if (safe_to_clear_row) {
@@ -550,12 +613,17 @@ out_euid:
 }
 
 int installer_clear_webkit_data(void) {
-    /* Only the foreground (signed-in) user's origin cache is cleared. */
+    /* Only the active signed-in user's origin cache is cleared. Fall back to
+     * GetInitialUser when GetForegroundUser is unavailable outside ShellUI. */
     extern int sceUserServiceGetForegroundUser(int *);
+    extern int sceUserServiceGetInitialUser(int *);
     int user_id = -1;
     if (sceUserServiceGetForegroundUser(&user_id) != 0 || user_id <= 0) {
-        installer_log(INSTALLER_LOG_PREFIX " Cannot determine current user\n");
-        return -1;
+        user_id = -1;
+        if (sceUserServiceGetInitialUser(&user_id) != 0 || user_id <= 0) {
+            installer_log(INSTALLER_LOG_PREFIX " Cannot determine current user\n");
+            return -1;
+        }
     }
 
     char shell_path[WKAL_CLEANER_MAX_PATH];

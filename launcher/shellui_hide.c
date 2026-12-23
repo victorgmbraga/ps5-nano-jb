@@ -97,6 +97,17 @@ static size_t sh_decode_prologue_insn(const uint8_t *code, size_t rem,
       code[1] == 0x89 && (code[2] & 0xc7) == 0x45) {
     return 4;
   }
+  /* mov [rbp+disp32], reg64: (48|4c) 89 (ModRM mod=10 rm=101) disp32 */
+  if ((b == 0x48 || b == 0x4c) && rem >= 7 &&
+      code[1] == 0x89 && (code[2] & 0xc7) == 0x85) {
+    return 7;
+  }
+  /* mov [rsp+disp8], reg64 / mov reg64, [rsp+disp8] (SIB 0x24) */
+  if ((b == 0x48 || b == 0x49 || b == 0x4c || b == 0x4d) && rem >= 5 &&
+      (code[1] == 0x89 || code[1] == 0x8b) &&
+      (code[2] & 0xc7) == 0x44 && code[3] == 0x24) {
+    return 5;
+  }
   /* mov reg64, [reg64+disp8] (no SIB): (48|49|4c|4d) 8b (mod=01 rm!=100) disp8 */
   if ((b == 0x48 || b == 0x49 || b == 0x4c || b == 0x4d) && rem >= 4 &&
       code[1] == 0x8b && (code[2] & 0xc0) == 0x40 && (code[2] & 0x07) != 0x04) {
@@ -106,6 +117,36 @@ static size_t sh_decode_prologue_insn(const uint8_t *code, size_t rem,
   if ((b == 0x48 || b == 0x49 || b == 0x4c || b == 0x4d) && rem >= 3 &&
       (code[1] == 0x89 || code[1] == 0x8b) && (code[2] & 0xc0) == 0xc0) {
     return 3;
+  }
+  /* mov/xor/test reg32, reg32 without REX: (89|8b|31|33|85) (c0..ff) */
+  if ((b == 0x89 || b == 0x8b || b == 0x31 || b == 0x33 || b == 0x85) &&
+      rem >= 2 && (code[1] & 0xc0) == 0xc0) {
+    return 2;
+  }
+  /* mov/xor/test reg, reg with REX (40..4f): rex (89|8b|31|33|85) (c0..ff) */
+  if (b >= 0x40 && b <= 0x4f && rem >= 3 &&
+      (code[1] == 0x89 || code[1] == 0x8b || code[1] == 0x31 ||
+       code[1] == 0x33 || code[1] == 0x85) &&
+      (code[2] & 0xc0) == 0xc0) {
+    return 3;
+  }
+  /* Explicit NOPs: 90, 66 90, 0f 1f 00, 0f 1f 40 xx, 0f 1f 44 00 xx */
+  if (b == 0x90) {
+    return 1;
+  }
+  if (b == 0x66 && rem >= 2 && code[1] == 0x90) {
+    return 2;
+  }
+  if (b == 0x0f && rem >= 3 && code[1] == 0x1f) {
+    if (code[2] == 0x00) {
+      return 3;
+    }
+    if (code[2] == 0x40 && rem >= 4) {
+      return 4;
+    }
+    if (code[2] == 0x44 && rem >= 5 && code[3] == 0x00) {
+      return 5;
+    }
   }
   /* cmpb $imm8, disp32(%rip): 80 3d <disp32> <imm8> (relocated in trampoline) */
   if (b == 0x80 && rem >= 7 && code[1] == 0x3d) {
@@ -162,6 +203,22 @@ size_t wkal_sh_match_evf_stub(const uint8_t code[32]) {
     return 0;
   }
   return pos + 2;
+}
+
+size_t wkal_sh_find_syscall_insn(const uint8_t code[16]) {
+  if (!code) {
+    return 0;
+  }
+  if (code[0xa] == 0x0f && code[0xb] == 0x05) {
+    return 0xa;
+  }
+  for (size_t i = 1; i + 3 <= 16; i++) {
+    if (code[i] == 0x0f && code[i + 1] == 0x05 &&
+        (code[i + 2] == 0x72 || code[i + 2] == 0xc3)) {
+      return i;
+    }
+  }
+  return 0;
 }
 
 void wkal_sh_build_xom_jump(uint8_t out[32], size_t orig_len, uintptr_t target) {
@@ -257,12 +314,54 @@ int wkal_sh_decode_aot_call_slot(const uint8_t insn[5], uintptr_t slot_addr,
   return 0;
 }
 
-int wkal_sh_find_cli_method_index(const uint8_t *ro_buf, size_t ro_len,
-                                  const char *target_class,
-                                  const char *target_method,
-                                  uint32_t *out_method_index) {
-  if (!ro_buf || ro_len < 64 || !target_class || !target_method ||
-      !out_method_index) {
+struct sh_cli_streams {
+  const uint8_t *tilde;
+  size_t tilde_sz;
+  const uint8_t *strings;
+  size_t strings_sz;
+  const uint8_t *blob;
+  size_t blob_sz;
+  const uint8_t *us;
+  size_t us_sz;
+};
+
+static int sh_read_compressed_uint(const uint8_t *buf, size_t len,
+                                   size_t *pos, uint32_t *out) {
+  if (!buf || !pos || !out || *pos >= len) {
+    return -1;
+  }
+  uint8_t b0 = buf[*pos];
+  if ((b0 & 0x80u) == 0u) {
+    *out = b0;
+    *pos += 1u;
+    return 0;
+  }
+  if ((b0 & 0xc0u) == 0x80u) {
+    if (*pos + 2u > len) {
+      return -1;
+    }
+    *out = (((uint32_t)(b0 & 0x3fu)) << 8) | (uint32_t)buf[*pos + 1u];
+    *pos += 2u;
+    return 0;
+  }
+  if ((b0 & 0xe0u) == 0xc0u) {
+    if (*pos + 4u > len) {
+      return -1;
+    }
+    *out = (((uint32_t)(b0 & 0x1fu)) << 24) |
+           ((uint32_t)buf[*pos + 1u] << 16) |
+           ((uint32_t)buf[*pos + 2u] << 8) |
+           (uint32_t)buf[*pos + 3u];
+    *pos += 4u;
+    return 0;
+  }
+  return -1;
+}
+
+static int sh_parse_cli_streams(const uint8_t *ro_buf, size_t ro_len,
+                                struct sh_cli_streams *out) {
+  memset(out, 0, sizeof(*out));
+  if (!ro_buf || ro_len < 64) {
     return -1;
   }
 
@@ -298,11 +397,6 @@ int wkal_sh_find_cli_method_index(const uint8_t *ro_buf, size_t ro_len,
     return -1;
   }
 
-  const uint8_t *tilde = NULL;
-  size_t tilde_sz = 0;
-  const uint8_t *strings = NULL;
-  size_t strings_sz = 0;
-
   for (uint16_t s = 0; s < streams; s++) {
     if (pos + 9 > md_len) {
       return -1;
@@ -322,16 +416,83 @@ int wkal_sh_find_cli_method_index(const uint8_t *ro_buf, size_t ro_len,
       return -1;
     }
     if (strcmp(sname, "#~") == 0 || strcmp(sname, "#-") == 0) {
-      tilde = md + soff;
-      tilde_sz = ssz;
+      out->tilde = md + soff;
+      out->tilde_sz = ssz;
     } else if (strcmp(sname, "#Strings") == 0) {
-      strings = md + soff;
-      strings_sz = ssz;
+      out->strings = md + soff;
+      out->strings_sz = ssz;
+    } else if (strcmp(sname, "#Blob") == 0) {
+      out->blob = md + soff;
+      out->blob_sz = ssz;
+    } else if (strcmp(sname, "#US") == 0) {
+      out->us = md + soff;
+      out->us_sz = ssz;
     }
   }
-  if (!tilde || !strings || tilde_sz < 24) {
+  return (out->tilde && out->strings && out->tilde_sz >= 24) ? 0 : -1;
+}
+
+/* Verify ECMA-335 II.23.2.1 MethodDefSig against expected static/arity. */
+static int sh_check_method_sig_blob(const uint8_t *blob, size_t blob_sz,
+                                    uint32_t sig_idx, int expect_static,
+                                    int expect_param_count) {
+  if (!blob || sig_idx >= blob_sz) {
+    return 0;
+  }
+  size_t bpos = (size_t)sig_idx;
+  uint32_t sig_len = 0;
+  if (sh_read_compressed_uint(blob, blob_sz, &bpos, &sig_len) != 0) {
+    return 0;
+  }
+  if (sig_len < 2u || sig_len > blob_sz - bpos) {
+    return 0;
+  }
+
+  const uint8_t *sig = blob + bpos;
+  uint8_t call_conv = sig[0];
+  /* Reject generic methods (extra hidden RGCTX argument in Mono AOT). */
+  if (call_conv & 0x10u) {
+    return 0;
+  }
+  int has_this = (call_conv & 0x20u) != 0;
+  if (expect_static == 1 && has_this) {
+    return 0;
+  }
+  if (expect_static == 0 && !has_this) {
+    return 0;
+  }
+
+  size_t spos = 1u;
+  uint32_t param_count = 0;
+  if (sh_read_compressed_uint(sig, sig_len, &spos, &param_count) != 0) {
+    return 0;
+  }
+  if (expect_param_count >= 0 && param_count != (uint32_t)expect_param_count) {
+    return 0;
+  }
+  return 1;
+}
+
+int wkal_sh_find_cli_method(const uint8_t *ro_buf, size_t ro_len,
+                            const struct wkal_sh_cli_method_spec *spec,
+                            struct wkal_sh_cli_method_info *out) {
+  if (!ro_buf || !spec || !spec->class_name || !spec->method_name || !out) {
     return -1;
   }
+  struct sh_cli_streams st;
+  if (sh_parse_cli_streams(ro_buf, ro_len, &st) != 0) {
+    return -1;
+  }
+
+  int check_sig = (spec->expect_static >= 0 || spec->expect_param_count >= 0);
+  if (check_sig && (!st.blob || st.blob_sz < 2)) {
+    return -1;
+  }
+
+  const uint8_t *tilde = st.tilde;
+  size_t tilde_sz = st.tilde_sz;
+  const uint8_t *strings = st.strings;
+  size_t strings_sz = st.strings_sz;
 
   uint8_t hs = tilde[6];
   size_t str_sz = (hs & 1u) ? 4u : 2u;
@@ -394,7 +555,7 @@ int wkal_sh_find_cli_method_index(const uint8_t *ro_buf, size_t ro_len,
     const uint8_t *r = tbl_ptr[2] + (size_t)i * sz_tbl[2];
     uint32_t ni = (str_sz == 4u) ? sh_rd32(r + 4) : sh_rd16(r + 4);
     const char *cname = sh_checked_cstr(strings, strings_sz, ni);
-    if (!cname || strcmp(cname, target_class) != 0) {
+    if (!cname || strcmp(cname, spec->class_name) != 0) {
       continue;
     }
 
@@ -414,17 +575,282 @@ int wkal_sh_find_cli_method_index(const uint8_t *ro_buf, size_t ro_len,
       const uint8_t *mr = tbl_ptr[6] + (size_t)(m - 1u) * sz_tbl[6];
       uint32_t mi = (str_sz == 4u) ? sh_rd32(mr + 8) : sh_rd16(mr + 8);
       const char *mname = sh_checked_cstr(strings, strings_sz, mi);
-      if (mname && strcmp(mname, target_method) == 0) {
-        matches++;
-        found_idx = m - 1u;
+      if (!mname || strcmp(mname, spec->method_name) != 0) {
+        continue;
       }
+      if (spec->expect_static >= 0) {
+        uint16_t mflags = sh_rd16(mr + 6);
+        int is_static = (mflags & 0x0010u) != 0; /* mdStatic */
+        if (is_static != spec->expect_static) {
+          continue;
+        }
+      }
+      if (check_sig) {
+        uint32_t sig_idx = (blob_sz == 4u) ? sh_rd32(mr + 8 + str_sz)
+                                           : sh_rd16(mr + 8 + str_sz);
+        if (!sh_check_method_sig_blob(st.blob, st.blob_sz, sig_idx,
+                                      spec->expect_static,
+                                      spec->expect_param_count)) {
+          continue;
+        }
+      }
+      matches++;
+      found_idx = m - 1u;
     }
   }
 
   if (matches != 1u) {
     return -1;
   }
-  *out_method_index = found_idx;
+  out->method_index = found_idx;
+  out->method_count = rows[6];
+  return 0;
+}
+
+int wkal_sh_find_cli_method_index(const uint8_t *ro_buf, size_t ro_len,
+                                  const char *target_class,
+                                  const char *target_method,
+                                  uint32_t *out_method_index) {
+  if (!out_method_index) {
+    return -1;
+  }
+  struct wkal_sh_cli_method_spec spec = {
+      .class_name = target_class,
+      .method_name = target_method,
+      .expect_static = -1,
+      .expect_param_count = -1,
+  };
+  struct wkal_sh_cli_method_info info;
+  if (wkal_sh_find_cli_method(ro_buf, ro_len, &spec, &info) != 0) {
+    return -1;
+  }
+  *out_method_index = info.method_index;
+  return 0;
+}
+
+static int sh_us_entry_has_alias_token(const uint8_t *u16_bytes, size_t nchars,
+                                       const char *alias) {
+  size_t alen = strlen(alias);
+  if (alen == 0 || alen > nchars) {
+    return 0;
+  }
+  for (size_t i = 0; i + alen <= nchars; i++) {
+    uint16_t prev = (i > 0) ? sh_rd16(u16_bytes + (i - 1u) * 2u) : (uint16_t)' ';
+    if (wkal_sh_is_ident_char(prev)) {
+      continue;
+    }
+    size_t j = 0;
+    while (j < alen) {
+      uint16_t c = sh_rd16(u16_bytes + (i + j) * 2u);
+      if (wkal_sh_toupper(c) != wkal_sh_toupper((uint16_t)(unsigned char)alias[j])) {
+        break;
+      }
+      j++;
+    }
+    if (j != alen) {
+      continue;
+    }
+    if (i + alen < nchars) {
+      uint16_t next = sh_rd16(u16_bytes + (i + alen) * 2u);
+      /* Match "<alias>." or SQL alias delimiter ("AS <alias> ", " <alias>,") */
+      if (next == '.' ||
+          (wkal_sh_is_space(prev) &&
+           (wkal_sh_is_space(next) || next == ',' || next == ')'))) {
+        return 1;
+      }
+    } else if (i > 0 && wkal_sh_is_space(prev)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int sh_us_entry_has_ident_ci(const uint8_t *u16_bytes, size_t nchars,
+                                    const char *ident) {
+  size_t ilen = strlen(ident);
+  if (ilen == 0 || ilen > nchars) {
+    return 0;
+  }
+  for (size_t i = 0; i + ilen <= nchars; i++) {
+    if (i > 0 && wkal_sh_is_ident_char(sh_rd16(u16_bytes + (i - 1u) * 2u))) {
+      continue;
+    }
+    if (i + ilen < nchars &&
+        wkal_sh_is_ident_char(sh_rd16(u16_bytes + (i + ilen) * 2u))) {
+      continue;
+    }
+    size_t j = 0;
+    while (j < ilen) {
+      uint16_t c = sh_rd16(u16_bytes + (i + j) * 2u);
+      if (wkal_sh_toupper(c) != wkal_sh_toupper((uint16_t)(unsigned char)ident[j])) {
+        break;
+      }
+      j++;
+    }
+    if (j == ilen) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+int wkal_sh_verify_cli_us_sql_alias(const uint8_t *ro_buf, size_t ro_len,
+                                    const char *alias, const char *column) {
+  if (!ro_buf || !alias || !alias[0] || !column || !column[0]) {
+    return 0;
+  }
+  struct sh_cli_streams st;
+  if (sh_parse_cli_streams(ro_buf, ro_len, &st) != 0 ||
+      !st.us || st.us_sz < 2) {
+    return 0;
+  }
+
+  int saw_alias = 0;
+  int saw_column = 0;
+  size_t pos = 1u; /* #US[0] is the empty string sentinel 0x00 */
+  while (pos < st.us_sz) {
+    uint32_t entry_len = 0;
+    if (sh_read_compressed_uint(st.us, st.us_sz, &pos, &entry_len) != 0) {
+      break;
+    }
+    if (entry_len > st.us_sz - pos) {
+      break;
+    }
+    if (entry_len >= 3u) {
+      /* ECMA-335 #US entries are UTF-16LE chars + 1 trailing flag byte. */
+      size_t nchars = (size_t)(entry_len - 1u) / 2u;
+      const uint8_t *chars = st.us + pos;
+      if (!saw_alias && sh_us_entry_has_alias_token(chars, nchars, alias)) {
+        saw_alias = 1;
+      }
+      if (!saw_column && sh_us_entry_has_ident_ci(chars, nchars, column)) {
+        saw_column = 1;
+      }
+      if (saw_alias && saw_column) {
+        return 1;
+      }
+    }
+    pos += (size_t)entry_len;
+  }
+  return 0;
+}
+
+static int sh_validate_aot_table_cand(uintptr_t cand,
+                                      uintptr_t ro_start, const uint8_t *ro_buf,
+                                      size_t ro_len,
+                                      uintptr_t exec_start, uintptr_t exec_end,
+                                      uint32_t method_count,
+                                      uint32_t target_method_index,
+                                      uintptr_t *out_target_fn) {
+  if (!cand || cand < ro_start || cand >= ro_start + ro_len) {
+    return 0;
+  }
+  size_t table_off = (size_t)(cand - ro_start);
+  if (method_count == 0 || target_method_index >= method_count) {
+    return 0;
+  }
+  uint64_t total_bytes = (uint64_t)method_count * 5u;
+  if (total_bytes > ro_len - table_off) {
+    return 0;
+  }
+
+  size_t tgt_off = table_off + (size_t)target_method_index * 5u;
+  uintptr_t tgt_slot = cand + (uintptr_t)target_method_index * 5u;
+  uintptr_t tgt_fn = 0;
+  if (wkal_sh_decode_aot_call_slot(ro_buf + tgt_off, tgt_slot, &tgt_fn) != 0) {
+    return 0;
+  }
+  if (tgt_fn < exec_start || tgt_fn + 32u > exec_end) {
+    return 0;
+  }
+
+  /* Spot-check surrounding slots to rule out accidental single 0xe8 matches. */
+  uint32_t win_start = target_method_index > 16u ? target_method_index - 16u : 0u;
+  uint32_t win_end = win_start + 32u;
+  if (win_end > method_count) {
+    win_end = method_count;
+  }
+  uint32_t valid_calls = 0;
+  uint32_t bad_slots = 0;
+  for (uint32_t i = win_start; i < win_end; i++) {
+    const uint8_t *slot_b = ro_buf + table_off + (size_t)i * 5u;
+    uintptr_t slot_a = cand + (uintptr_t)i * 5u;
+    if (slot_b[0] == 0xe8) {
+      uintptr_t fn = 0;
+      if (wkal_sh_decode_aot_call_slot(slot_b, slot_a, &fn) == 0 &&
+          fn >= exec_start && fn < exec_end) {
+        valid_calls++;
+      } else {
+        bad_slots++;
+      }
+    } else if (slot_b[0] != 0x00 && slot_b[0] != 0x90 && slot_b[0] != 0xcc) {
+      bad_slots++;
+    }
+  }
+  if (method_count >= 3u && valid_calls < 2u) {
+    return 0;
+  }
+  if (bad_slots > valid_calls) {
+    return 0;
+  }
+
+  *out_target_fn = tgt_fn;
+  return 1;
+}
+
+int wkal_sh_find_aot_method_table(const uint64_t *words, size_t word_count,
+                                  uintptr_t ro_start, const uint8_t *ro_buf,
+                                  size_t ro_len,
+                                  uintptr_t exec_start, uintptr_t exec_end,
+                                  uint32_t method_count,
+                                  uint32_t target_method_index,
+                                  uintptr_t *out_maddrs,
+                                  uintptr_t *out_target_fn) {
+  if (!words || word_count == 0 || !ro_buf || ro_len < 5 ||
+      exec_start >= exec_end || !out_maddrs || !out_target_fn) {
+    return -1;
+  }
+
+  /* Fast-path: check canonical MonoAotFileInfo.method_addresses at index 8. */
+  if (word_count > 8u) {
+    uintptr_t fn = 0;
+    uintptr_t cand = (uintptr_t)words[8];
+    if (sh_validate_aot_table_cand(cand, ro_start, ro_buf, ro_len,
+                                   exec_start, exec_end, method_count,
+                                   target_method_index, &fn)) {
+      *out_maddrs = cand;
+      *out_target_fn = fn;
+      return 0;
+    }
+  }
+
+  /* Fallback for shifted MonoAotFileInfo layouts across Mono AOT versions:
+   * require a unique valid table pointer among all words[]. */
+  uintptr_t found_maddrs = 0;
+  uintptr_t found_fn = 0;
+  int matches = 0;
+  for (size_t i = 0; i < word_count; i++) {
+    if (i == 8u) {
+      continue;
+    }
+    uintptr_t cand = (uintptr_t)words[i];
+    if (matches > 0 && cand == found_maddrs) {
+      continue;
+    }
+    uintptr_t fn = 0;
+    if (sh_validate_aot_table_cand(cand, ro_start, ro_buf, ro_len,
+                                   exec_start, exec_end, method_count,
+                                   target_method_index, &fn)) {
+      found_maddrs = cand;
+      found_fn = fn;
+      matches++;
+    }
+  }
+  if (matches != 1) {
+    return -1;
+  }
+  *out_maddrs = found_maddrs;
+  *out_target_fn = found_fn;
   return 0;
 }
 
@@ -455,8 +881,21 @@ INCASSET(wkal_sh_stub_bin, "shellui_hide_stub.bin");
 #define SH_DEBUG_AUTHID   0x4800000000010003ULL
 #define SH_MAX_ATTEMPTS   12
 #define SH_RETRY_DELAY_US 250000
-#define SH_MAX_RO_SCAN_SZ (8u * 1024u * 1024u)
+#define SH_MAX_RO_SCAN_SZ (16u * 1024u * 1024u)
+#define SH_MAX_RO_SEGS    8
 #define SH_NUM_SITES      6
+
+struct sh_ro_seg {
+  uintptr_t start;
+  uintptr_t end;
+};
+
+struct sh_module_ranges {
+  uintptr_t exec_start;
+  uintptr_t exec_end;
+  struct sh_ro_seg ro[SH_MAX_RO_SEGS];
+  int ro_count;
+};
 
 struct sh_creds {
   pid_t self;
@@ -679,12 +1118,8 @@ static pid_t sh_find_shellui_pid(void) {
 }
 
 static int sh_find_module_ranges(pid_t pid, uintptr_t base,
-                                 uintptr_t *exec_start, uintptr_t *exec_end,
-                                 uintptr_t *ro_start, uintptr_t *ro_end) {
-  *exec_start = 0;
-  *exec_end = 0;
-  *ro_start = 0;
-  *ro_end = 0;
+                                 struct sh_module_ranges *out) {
+  memset(out, 0, sizeof(*out));
 
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, pid};
   size_t sz = 0;
@@ -710,31 +1145,34 @@ static int sh_find_module_ranges(pid_t pid, uintptr_t base,
       started = 1;
       mod_end = e;
     } else if (started) {
-      if (s <= mod_end + 0x20000 && e - base <= 0x2000000) {
+      if (s <= mod_end + 0x20000 && e - base <= 0x4000000) {
         mod_end = e;
       } else {
         break;
       }
     }
     if (started) {
-      if (!*exec_start && (v->kve_protection & KVME_PROT_EXEC)) {
-        *exec_start = s;
-        *exec_end = e;
-      } else if (!*ro_start && v->kve_protection == KVME_PROT_READ &&
-                 (e - s) >= 0x8000) {
-        *ro_start = s;
-        *ro_end = e;
+      if (!out->exec_start && (v->kve_protection & KVME_PROT_EXEC)) {
+        out->exec_start = s;
+        out->exec_end = e;
+      } else if (v->kve_protection == KVME_PROT_READ &&
+                 (e - s) >= 0x4000 && (e - s) <= SH_MAX_RO_SCAN_SZ &&
+                 out->ro_count < SH_MAX_RO_SEGS) {
+        out->ro[out->ro_count].start = s;
+        out->ro[out->ro_count].end = e;
+        out->ro_count++;
       }
     }
     off += (size_t)v->kve_structsize;
   }
   free(vbuf);
-  return (*exec_start && *ro_start) ? 0 : -1;
+  return (out->exec_start && out->ro_count > 0) ? 0 : -1;
 }
 
 static uintptr_t sh_resolve_aot_method(pid_t pid, const char *modname,
-                                       const char *target_class,
-                                       const char *target_method) {
+                                       const struct wkal_sh_cli_method_spec *spec,
+                                       const char *sql_alias,
+                                       const char *sql_col) {
   uint32_t h = 0;
   if (kernel_dynlib_handle(pid, modname, &h) != 0) {
     return 0;
@@ -745,77 +1183,107 @@ static uintptr_t sh_resolve_aot_method(pid_t pid, const char *modname,
     return 0;
   }
 
-  uintptr_t exec_s = 0, exec_e = 0, ro_s = 0, ro_e = 0;
-  if (sh_find_module_ranges(pid, base, &exec_s, &exec_e, &ro_s, &ro_e) != 0) {
-    return 0;
-  }
-  size_t ro_len = (size_t)(ro_e - ro_s);
-  if (ro_len == 0 || ro_len > SH_MAX_RO_SCAN_SZ) {
+  struct sh_module_ranges mr;
+  if (sh_find_module_ranges(pid, base, &mr) != 0) {
     return 0;
   }
 
-  uint64_t words[16];
+  uint64_t words[32];
   memset(words, 0, sizeof(words));
   if (kernel_proc_copyout(pid, aot_info, words, sizeof(words)) != 0) {
     return 0;
   }
-  uintptr_t maddrs = (uintptr_t)words[8];
-  if (!maddrs || maddrs < ro_s || maddrs >= ro_e) {
+
+  struct wkal_sh_cli_method_info minfo;
+  memset(&minfo, 0, sizeof(minfo));
+  int cli_seg = -1;
+  uint8_t *cli_buf = NULL;
+  size_t cli_len = 0;
+
+  for (int i = 0; i < mr.ro_count; i++) {
+    size_t rlen = (size_t)(mr.ro[i].end - mr.ro[i].start);
+    uint8_t *rbuf = malloc(rlen);
+    if (!rbuf) {
+      continue;
+    }
+    if (kernel_proc_copyout(pid, (intptr_t)mr.ro[i].start, rbuf, rlen) == 0 &&
+        wkal_sh_find_cli_method(rbuf, rlen, spec, &minfo) == 0) {
+      cli_seg = i;
+      cli_buf = rbuf;
+      cli_len = rlen;
+      break;
+    }
+    free(rbuf);
+  }
+  if (cli_seg < 0 || !cli_buf) {
     return 0;
   }
 
-  uint8_t *ro_buf = malloc(ro_len);
-  if (!ro_buf) {
-    return 0;
-  }
-  if (kernel_proc_copyout(pid, (intptr_t)ro_s, ro_buf, ro_len) != 0) {
-    free(ro_buf);
-    return 0;
-  }
-
-  uint32_t method_idx = 0;
-  int found = wkal_sh_find_cli_method_index(ro_buf, ro_len, target_class,
-                                            target_method, &method_idx);
-  free(ro_buf);
-  if (found != 0) {
+  if (sql_alias && sql_col &&
+      !wkal_sh_verify_cli_us_sql_alias(cli_buf, cli_len, sql_alias, sql_col)) {
+    klog_printf("shellui-hide: SQL alias '%s.%s' not confirmed in %s #US; skipping hook\n",
+                sql_alias, sql_col, modname);
+    free(cli_buf);
     return 0;
   }
 
-  uintptr_t slot = maddrs + (uintptr_t)method_idx * 5u;
-  if (slot + 5u > ro_e) {
-    return 0;
-  }
-  uint8_t insn[5] = {0};
-  if (kernel_proc_copyout(pid, (intptr_t)slot, insn, sizeof(insn)) != 0) {
-    return 0;
-  }
+  uintptr_t maddrs = 0;
   uintptr_t fn = 0;
-  if (wkal_sh_decode_aot_call_slot(insn, slot, &fn) != 0) {
-    return 0;
+  if (wkal_sh_find_aot_method_table(words, sizeof(words) / sizeof(words[0]),
+                                    mr.ro[cli_seg].start, cli_buf, cli_len,
+                                    mr.exec_start, mr.exec_end,
+                                    minfo.method_count, minfo.method_index,
+                                    &maddrs, &fn) == 0) {
+    free(cli_buf);
+    return fn;
   }
-  if (fn < exec_s || fn + 32u > exec_e) {
-    return 0;
+  free(cli_buf);
+
+  /* If method_addresses lives in a sibling RO segment, check those too. */
+  for (int i = 0; i < mr.ro_count; i++) {
+    if (i == cli_seg) {
+      continue;
+    }
+    size_t rlen = (size_t)(mr.ro[i].end - mr.ro[i].start);
+    uint8_t *rbuf = malloc(rlen);
+    if (!rbuf) {
+      continue;
+    }
+    int ok = (kernel_proc_copyout(pid, (intptr_t)mr.ro[i].start, rbuf, rlen) == 0 &&
+              wkal_sh_find_aot_method_table(words, sizeof(words) / sizeof(words[0]),
+                                            mr.ro[i].start, rbuf, rlen,
+                                            mr.exec_start, mr.exec_end,
+                                            minfo.method_count, minfo.method_index,
+                                            &maddrs, &fn) == 0);
+    free(rbuf);
+    if (ok) {
+      return fn;
+    }
   }
-  return fn;
+  return 0;
 }
 
-static int sh_resolve_evf_site(pid_t pid, struct sh_evf_site *out) {
+static int sh_resolve_evf_site_for_handle(pid_t pid, uint32_t khandle,
+                                          struct sh_evf_site *out) {
   memset(out, 0, sizeof(*out));
-  intptr_t kbase = kernel_dynlib_mapbase_addr(pid, 0x2001);
-  intptr_t wait_fn = kernel_dynlib_resolve(pid, 0x2001, "JTvBflhYazQ");
-  intptr_t sysc_fn = kernel_dynlib_resolve(pid, 0x2001, "HoLVWNanBBc");
+  intptr_t kbase = kernel_dynlib_mapbase_addr(pid, khandle);
+  intptr_t wait_fn = kernel_dynlib_resolve(pid, khandle, "JTvBflhYazQ");
+  intptr_t sysc_fn = kernel_dynlib_resolve(pid, khandle, "HoLVWNanBBc");
   if (!kbase || !wait_fn || !sysc_fn) {
     return -1;
   }
 
   uint8_t sbuf[16] = {0};
-  if (kernel_proc_copyout(pid, sysc_fn, sbuf, sizeof(sbuf)) != 0 ||
-      sbuf[0xa] != 0x0f || sbuf[0xb] != 0x05) {
+  if (kernel_proc_copyout(pid, sysc_fn, sbuf, sizeof(sbuf)) != 0) {
     return -1;
   }
-  out->sysc_insn = sysc_fn + 0xa;
+  size_t sysc_off = wkal_sh_find_syscall_insn(sbuf);
+  if (sysc_off == 0) {
+    return -1;
+  }
+  out->sysc_insn = sysc_fn + (intptr_t)sysc_off;
 
-  uint8_t wrap[128] = {0};
+  uint8_t wrap[256] = {0};
   if (kernel_proc_copyout(pid, wait_fn, wrap, sizeof(wrap)) != 0) {
     return -1;
   }
@@ -846,6 +1314,13 @@ static int sh_resolve_evf_site(pid_t pid, struct sh_evf_site *out) {
     }
   }
   return found ? 0 : -1;
+}
+
+static int sh_resolve_evf_site(pid_t pid, struct sh_evf_site *out) {
+  if (sh_resolve_evf_site_for_handle(pid, 0x2001, out) == 0) {
+    return 0;
+  }
+  return sh_resolve_evf_site_for_handle(pid, 0x1, out);
 }
 
 static int sh_attach_at_evf_wait(pid_t pid, const struct sh_evf_site *site,
@@ -1052,30 +1527,45 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
     return WKAL_SH_SKIPPED;
   }
 
+  static const struct wkal_sh_cli_method_spec spec_app = {
+      "AppBrowseItemAccessor", "BuildWhereClause", 0, 1};
+  static const struct wkal_sh_cli_method_spec spec_con = {
+      "ConceptBrowseItemAccessor", "BuildWhereClause", 0, 1};
+  static const struct wkal_sh_cli_method_spec spec_mix = {
+      "AppBrowseMixedItemAccessor", "BuildWhereClause", 0, 0};
+  static const struct wkal_sh_cli_method_spec spec_asi_set = {
+      "AsyncStorageNativeImpl", "SetKeyValue", 0, 2};
+  static const struct wkal_sh_cli_method_spec spec_asi_rem = {
+      "AsyncStorageNativeImpl", "RemoveKey", 0, 1};
+  static const struct wkal_sh_cli_method_spec spec_asi_get = {
+      "AsyncStorageNativeImpl", "GetValue", 0, 1};
+  static const struct wkal_sh_cli_method_spec spec_reload = {
+      "ReactApplicationSceneManager", "ReloadApp", 1, 1};
+
+  uint32_t h_pui = 0;
+  int has_rn_pui = (kernel_dynlib_handle(pid, "ReactNative.PUI.dll.sprx", &h_pui) == 0);
+
   uintptr_t fn_app = sh_resolve_aot_method(
-      pid, "Sce.Vsh.Accessor.Db.dll.sprx",
-      "AppBrowseItemAccessor", "BuildWhereClause");
+      pid, "Sce.Vsh.Accessor.Db.dll.sprx", &spec_app, "icon", "titleId");
   uintptr_t fn_con = sh_resolve_aot_method(
-      pid, "Sce.Vsh.Accessor.Db.dll.sprx",
-      "ConceptBrowseItemAccessor", "BuildWhereClause");
+      pid, "Sce.Vsh.Accessor.Db.dll.sprx", &spec_con, "cicon", "primaryTitleId");
   uintptr_t fn_mix = sh_resolve_aot_method(
-      pid, "Sce.Vsh.Accessor.Db.dll.sprx",
-      "AppBrowseMixedItemAccessor", "BuildWhereClause");
+      pid, "Sce.Vsh.Accessor.Db.dll.sprx", &spec_mix, "grp", "itemId");
   uintptr_t fn_asi_set = sh_resolve_aot_method(
-      pid, "ReactNative.PUI.dll.sprx",
-      "AsyncStorageNativeImpl", "SetKeyValue");
+      pid, "ReactNative.PUI.dll.sprx", &spec_asi_set, NULL, NULL);
   uintptr_t fn_asi_rem = sh_resolve_aot_method(
-      pid, "ReactNative.PUI.dll.sprx",
-      "AsyncStorageNativeImpl", "RemoveKey");
+      pid, "ReactNative.PUI.dll.sprx", &spec_asi_rem, NULL, NULL);
   uintptr_t fn_asi_get = sh_resolve_aot_method(
-      pid, "ReactNative.PUI.dll.sprx",
-      "AsyncStorageNativeImpl", "GetValue");
+      pid, "ReactNative.PUI.dll.sprx", &spec_asi_get, NULL, NULL);
   uintptr_t fn_reload = sh_resolve_aot_method(
-      pid, "ReactNative.Vsh.Common.dll.sprx",
-      "ReactApplicationSceneManager", "ReloadApp");
+      pid, "ReactNative.Vsh.Common.dll.sprx", &spec_reload, NULL, NULL);
 
   if (!fn_app || !fn_reload) {
     klog_puts("shellui-hide: required Mono AOT methods unavailable; skipping");
+    return WKAL_SH_SKIPPED;
+  }
+  if (has_rn_pui && (!fn_asi_set || !fn_asi_get)) {
+    klog_puts("shellui-hide: AsyncStorage cache-freeze hooks unavailable; skipping to protect fast-boot cache");
     return WKAL_SH_SKIPPED;
   }
 
@@ -1154,6 +1644,11 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
     sites[i].enabled = 1;
   }
 
+  if (has_rn_pui && (!sites[3].enabled || !sites[5].enabled)) {
+    klog_puts("shellui-hide: unsupported AsyncStorage prologue; skipping to protect fast-boot cache");
+    return WKAL_SH_SKIPPED;
+  }
+
   struct sh_creds creds;
   if (sh_ensure_debug_creds(&creds) != 0) {
     klog_puts("shellui-hide: unable to enable tracing credentials");
@@ -1214,6 +1709,15 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
       }
       wkal_sh_build_xom_jump(sites[i].jmp_bytes, sites[i].orig_len,
                              mapping + hook_offs[i]);
+    }
+    if (!sites[0].enabled ||
+        (has_rn_pui && (!sites[3].enabled || !sites[5].enabled))) {
+      (void)sh_remote_syscall(pid, evf.sysc_insn, SYS_munmap,
+                              mapping, 2 * WKAL_SH_PS5_PAGE_SIZE, 0, 0, 0, 0);
+      (void)sh_pt_detach(pid);
+      klog_puts("shellui-hide: required trampoline relocation failed; skipping");
+      result = WKAL_SH_SKIPPED;
+      break;
     }
 
     struct wkal_sh_shared sh;

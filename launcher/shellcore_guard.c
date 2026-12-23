@@ -79,6 +79,48 @@ void wkal_scg_scan_init(struct wkal_scg_scan_state *st) {
   memset(st, 0, sizeof(*st));
 }
 
+int wkal_scg_select_exec_range(const struct wkal_scg_vma *vmas, size_t count,
+                               uintptr_t base,
+                               uintptr_t *out_start, uintptr_t *out_end) {
+  if (!vmas || count == 0 || !base || !out_start || !out_end) {
+    return -1;
+  }
+  *out_start = 0;
+  *out_end = 0;
+
+  uintptr_t mod_end = base;
+  int started = 0;
+  for (size_t i = 0; i < count; i++) {
+    uintptr_t s = vmas[i].start;
+    uintptr_t e = vmas[i].end;
+    if (e <= s) {
+      continue;
+    }
+    if (!started) {
+      if (s <= base && base < e) {
+        started = 1;
+        mod_end = e;
+      } else {
+        continue;
+      }
+    } else {
+      if (s <= mod_end + 0x20000u && e - base <= 0x4000000u) {
+        if (e > mod_end) {
+          mod_end = e;
+        }
+      } else {
+        break;
+      }
+    }
+    if (vmas[i].is_exec) {
+      *out_start = s;
+      *out_end = e;
+      return 0;
+    }
+  }
+  return -1;
+}
+
 int wkal_scg_match_collector(const uint8_t *buf, size_t len,
                              enum wkal_scg_site_state *out_state,
                              uint8_t *out_disp) {
@@ -330,22 +372,38 @@ static int scg_find_exec_range(pid_t pid, uintptr_t base,
     return -1;
   }
 
-  int found = -1;
+  size_t count = 0;
   for (size_t off = 0; off + sizeof(struct kinfo_vmentry) <= sz;) {
     struct kinfo_vmentry *v = (struct kinfo_vmentry *)(buf + off);
     if (v->kve_structsize <= 0 || off + (size_t)v->kve_structsize > sz) {
       break;
     }
-    if (v->kve_start <= base && base < v->kve_end &&
-        (v->kve_protection & KVME_PROT_EXEC)) {
-      *out_start = (uintptr_t)v->kve_start;
-      *out_end = (uintptr_t)v->kve_end;
-      found = 0;
+    count++;
+    off += (size_t)v->kve_structsize;
+  }
+
+  struct wkal_scg_vma *vmas = count ? calloc(count, sizeof(*vmas)) : NULL;
+  if (!vmas) {
+    free(buf);
+    return -1;
+  }
+
+  size_t idx = 0;
+  for (size_t off = 0; off + sizeof(struct kinfo_vmentry) <= sz && idx < count;) {
+    struct kinfo_vmentry *v = (struct kinfo_vmentry *)(buf + off);
+    if (v->kve_structsize <= 0 || off + (size_t)v->kve_structsize > sz) {
       break;
     }
+    vmas[idx].start = (uintptr_t)v->kve_start;
+    vmas[idx].end = (uintptr_t)v->kve_end;
+    vmas[idx].is_exec = (v->kve_protection & KVME_PROT_EXEC) != 0;
+    idx++;
     off += (size_t)v->kve_structsize;
   }
   free(buf);
+
+  int found = wkal_scg_select_exec_range(vmas, idx, base, out_start, out_end);
+  free(vmas);
   return found;
 }
 
@@ -409,7 +467,8 @@ enum wkal_shellcore_guard_status wkal_shellcore_guard_apply(void) {
   struct wkal_scg_scan_state scan;
   wkal_scg_scan_init(&scan);
 
-  for (uintptr_t cur = base; cur < text_end; cur += SCG_SCAN_CHUNK) {
+  uintptr_t scan_start = (text_start > base) ? text_start : base;
+  for (uintptr_t cur = scan_start; cur < text_end; cur += SCG_SCAN_CHUNK) {
     size_t remaining = (size_t)(text_end - cur);
     size_t want = remaining > (SCG_SCAN_CHUNK + SCG_SCAN_OVERLAP)
                       ? (SCG_SCAN_CHUNK + SCG_SCAN_OVERLAP)
@@ -422,7 +481,7 @@ enum wkal_shellcore_guard_status wkal_shellcore_guard_apply(void) {
   }
   free(buf);
 
-  if (scan.site_hits != 1 || scan.throw_hits != 1) {
+  if (scan.site_hits != 1 || scan.throw_hits < 1) {
     klog_printf("shellcore-guard: unsupported/ambiguous build (site_hits=%u throw_hits=%u); skipping\n",
                 scan.site_hits, scan.throw_hits);
     return WKAL_SCG_SKIPPED;

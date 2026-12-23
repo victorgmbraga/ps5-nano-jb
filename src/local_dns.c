@@ -124,7 +124,10 @@ int wkal_local_dns_apply_with_ops(const wkal_local_dns_ops_t *ops,
         if (already_ok) {
             res.kernel_status = WKAL_LOCAL_DNS_UNCHANGED;
         } else {
-            uint32_t next[2];
+            /* Zero-fill 64 bytes (matching cur[16]) so firmware revisions whose
+             * SceNetDnsInfo layout exceeds two IPv4 words never read past stack. */
+            uint32_t next[16];
+            memset(next, 0, sizeof(next));
             next[0] = loopback;
             next[1] = 0u;
             int rc_set = ops->net_set_dns_info_to_kernel(next, 0);
@@ -158,26 +161,44 @@ int wkal_local_dns_apply_with_ops(const wkal_local_dns_ops_t *ops,
 }
 
 #if defined(__PROSPERO__) && !defined(WKAL_LOCAL_DNS_HOST_TEST)
-extern int sceRegMgrGetInt(long key, int *val);
-extern int sceRegMgrSetInt(long key, int val);
-extern int sceRegMgrGetStr(long key, char *val, int size);
-extern int sceRegMgrSetStr(long key, const char *val, int size);
-extern int sceNetInit(void);
-extern int sceNetGetDnsInfo(void *info, int flags);
-extern int sceNetSetDnsInfoToKernel(const void *info, int flags);
-extern int sceNetClearDnsCache(int flags);
+#include <dlfcn.h>
+
+/* Resolve SceRegMgr and SceNet dynamically via dlopen/dlsym instead of DT_NEEDED
+ * linker imports, so installer.elf still loads cleanly on any firmware where an
+ * internal symbol (e.g. sceNetSetDnsInfoToKernel) is absent or renamed. */
+static void local_dns_resolve_ops(wkal_local_dns_ops_t *ops) {
+    static int initialized = 0;
+    static wkal_local_dns_ops_t cached;
+
+    if (!initialized) {
+        memset(&cached, 0, sizeof(cached));
+
+        void *h_reg = dlopen("libSceRegMgr.sprx", RTLD_LAZY);
+        if (h_reg) {
+            cached.reg_get_int = (int (*)(long, int *))dlsym(h_reg, "sceRegMgrGetInt");
+            cached.reg_set_int = (int (*)(long, int))dlsym(h_reg, "sceRegMgrSetInt");
+            cached.reg_get_str = (int (*)(long, char *, int))dlsym(h_reg, "sceRegMgrGetStr");
+            cached.reg_set_str = (int (*)(long, const char *, int))dlsym(h_reg, "sceRegMgrSetStr");
+        }
+
+        void *h_net = dlopen("libSceNet.sprx", RTLD_LAZY);
+        if (h_net) {
+            cached.net_init = (int (*)(void))dlsym(h_net, "sceNetInit");
+            cached.net_get_dns_info = (int (*)(void *, int))dlsym(h_net, "sceNetGetDnsInfo");
+            cached.net_set_dns_info_to_kernel =
+                (int (*)(const void *, int))dlsym(h_net, "sceNetSetDnsInfoToKernel");
+            cached.net_clear_dns_cache = (int (*)(int))dlsym(h_net, "sceNetClearDnsCache");
+        }
+
+        initialized = 1;
+    }
+
+    *ops = cached;
+}
 
 int wkal_local_dns_apply(wkal_local_dns_result_t *out) {
-    static const wkal_local_dns_ops_t ps5_ops = {
-        .reg_get_int = sceRegMgrGetInt,
-        .reg_set_int = sceRegMgrSetInt,
-        .reg_get_str = sceRegMgrGetStr,
-        .reg_set_str = sceRegMgrSetStr,
-        .net_init = sceNetInit,
-        .net_get_dns_info = sceNetGetDnsInfo,
-        .net_set_dns_info_to_kernel = sceNetSetDnsInfoToKernel,
-        .net_clear_dns_cache = sceNetClearDnsCache,
-    };
+    wkal_local_dns_ops_t ps5_ops;
+    local_dns_resolve_ops(&ps5_ops);
     return wkal_local_dns_apply_with_ops(&ps5_ops, out);
 }
 #else

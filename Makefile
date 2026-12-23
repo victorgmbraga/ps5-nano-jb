@@ -64,7 +64,6 @@ SRCS += src/home_placement.c
 endif
 ifeq ($(PROFILE_CONFIGURE_LOCAL_DNS),1)
 SRCS += src/local_dns.c
-LIBS += -lSceNet -lSceRegMgr
 endif
 COMPANION_BUILD := build/companion
 COMPANION_H := $(COMPANION_BUILD)/companion_asset.h

@@ -146,14 +146,18 @@ def create_ps5_appcache_db(db_path):
         INSERT INTO CacheResourceData (id, data, path) VALUES (2, X'656C666C6472', NULL);
         INSERT INTO CacheResourceData (id, data, path) VALUES (3, NULL, 'ext_18185.bin');
         INSERT INTO CacheResourceData (id, data, path) VALUES (4, X'6C6F63616C', NULL);
+        INSERT INTO CacheResourceData (id, data, path) VALUES (6, NULL, 'sub/nested_18185.bin');
         INSERT INTO CacheResources (id, url, statusCode, responseURL, mimeType, textEncodingName, headers, data)
             VALUES (2, 'http://127.0.0.1:18185/app/index.html', 200, 'http://127.0.0.1:18185/app/index.html', 'text/html', 'utf-8', '', 2);
         INSERT INTO CacheResources (id, url, statusCode, responseURL, mimeType, textEncodingName, headers, data)
             VALUES (3, 'http://127.0.0.1:18185/app/16/elfldr.elf', 200, 'http://127.0.0.1:18185/app/16/elfldr.elf', 'application/octet-stream', '', '', 3);
         INSERT INTO CacheResources (id, url, statusCode, responseURL, mimeType, textEncodingName, headers, data)
             VALUES (4, 'http://localhost:18185/app/index.html', 200, 'http://localhost:18185/app/index.html', 'text/html', 'utf-8', '', 4);
+        INSERT INTO CacheResources (id, url, statusCode, responseURL, mimeType, textEncodingName, headers, data)
+            VALUES (6, 'http://127.0.0.1:18185/app/16/nested.bin', 200, 'http://127.0.0.1:18185/app/16/nested.bin', 'application/octet-stream', '', '', 6);
         INSERT INTO CacheEntries (cache, type, resource) VALUES (2, 1, 2);
         INSERT INTO CacheEntries (cache, type, resource) VALUES (2, 2, 3);
+        INSERT INTO CacheEntries (cache, type, resource) VALUES (2, 2, 6);
         INSERT INTO CacheEntries (cache, type, resource) VALUES (3, 1, 4);
         INSERT INTO CacheWhitelistURLs VALUES ('http://127.0.0.1:18185/install', 2);
         INSERT INTO CacheAllowsAllNetworkRequests VALUES (1, 2);
@@ -235,6 +239,9 @@ def main():
             f.write(b"rls-keep")
         with open(os.path.join(appcache_2a, "ext_18185.bin"), "wb") as f:
             f.write(b"delete-only-18185")
+        os.makedirs(os.path.join(appcache_2a, "sub"))
+        with open(os.path.join(appcache_2a, "sub", "nested_18185.bin"), "wb") as f:
+            f.write(b"delete-nested-18185")
         with open(os.path.join(appcache_2a, "ext_18191.bin"), "wb") as f:
             f.write(b"keep-18191")
         with open(os.path.join(user_2b, "keep"), "wb") as f:
@@ -251,10 +258,16 @@ def main():
         create_ps5_appcache_db(db_unsafe)
         with open(os.path.join(shell_unsafe, "outside.txt"), "wb") as f:
             f.write(b"do-not-delete")
+        outside_dir = os.path.join(shell_unsafe, "outside-dir")
+        os.makedirs(outside_dir)
+        with open(os.path.join(outside_dir, "target.bin"), "wb") as f:
+            f.write(b"do-not-delete-via-dir-symlink")
         os.symlink(os.path.join(shell_unsafe, "outside.txt"),
                    os.path.join(appcache_unsafe, "evil_link.bin"))
+        os.symlink(outside_dir, os.path.join(appcache_unsafe, "symdir"))
         con = sqlite3.connect(db_unsafe)
         con.execute("UPDATE CacheResourceData SET path='../outside.txt' WHERE id=3")
+        con.execute("UPDATE CacheResourceData SET path='symdir/target.bin' WHERE id=6")
         con.execute("INSERT INTO DeletedCacheResources (path) VALUES ('evil_link.bin')")
         con.commit()
         con.close()

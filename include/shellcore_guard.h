@@ -49,7 +49,17 @@ struct wkal_scg_scan_state {
   uint32_t throw_hits;
 };
 
+struct wkal_scg_vma {
+  uintptr_t start;
+  uintptr_t end;
+  int is_exec;
+};
+
 void wkal_scg_scan_init(struct wkal_scg_scan_state *st);
+
+int wkal_scg_select_exec_range(const struct wkal_scg_vma *vmas, size_t count,
+                               uintptr_t base,
+                               uintptr_t *out_start, uintptr_t *out_end);
 
 int wkal_scg_match_collector(const uint8_t *buf, size_t len,
                              enum wkal_scg_site_state *out_state,

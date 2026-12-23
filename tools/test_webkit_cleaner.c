@@ -11,6 +11,8 @@
 
 static int fg_user_rc = 0;
 static int fg_user_uid = 42; /* 0x0000002a */
+static int init_user_rc = -1;
+static int init_user_uid = 0;
 
 void installer_log(const char *fmt, ...) {
     (void)fmt;
@@ -19,6 +21,11 @@ void installer_log(const char *fmt, ...) {
 int sceUserServiceGetForegroundUser(int *uid) {
     *uid = fg_user_uid;
     return fg_user_rc;
+}
+
+int sceUserServiceGetInitialUser(int *uid) {
+    *uid = init_user_uid;
+    return init_user_rc;
 }
 
 static void mkpath(char *out, size_t size, const char *root, const char *rel) {
@@ -78,8 +85,11 @@ int main(int argc, char **argv) {
         assert(installer_clear_origin_appcache(huge, 18185) == -1);
     }
 
-    /* 2. Foreground user lookup errors fail cleanly without touching DB. */
+    /* 2. Foreground user lookup errors fail cleanly when initial user also fails,
+     *    and fall back to GetInitialUser when foreground user is unavailable. */
     fg_user_rc = -1;
+    init_user_rc = -1;
+    init_user_uid = 0;
     assert(installer_clear_webkit_data() == -1);
     fg_user_rc = 0;
     fg_user_uid = 0;
@@ -92,28 +102,46 @@ int main(int argc, char **argv) {
     assert(path_exists(ext_18185));
     assert(path_exists(ext_18191));
 
-    /* 4. End-to-end installer_clear_webkit_data() (WKALI_PORT=18185):
-     *    deletes ONLY 18185 (including ext_18185.bin), preserving 18182,
-     *    18191 (ext_18191.bin), cookies, resource-load stats, and user 2b. */
+    /* 4. End-to-end installer_clear_webkit_data() (WKALI_PORT=18185) via
+     *    GetInitialUser fallback when GetForegroundUser fails:
+     *    deletes ONLY 18185 (including ext_18185.bin and sub/nested_18185.bin),
+     *    preserving 18182, 18191 (ext_18191.bin), cookies, resource-load stats,
+     *    and user 2b. */
+    char nested_18185[1024];
+    mkpath(nested_18185, sizeof(nested_18185), root,
+           "/user/home/0000002a/webkit/shell/appcache/sub/nested_18185.bin");
+    assert(path_exists(nested_18185));
+
+    fg_user_rc = -1;
+    fg_user_uid = 0;
+    init_user_rc = 0;
+    init_user_uid = 42;
     assert(installer_clear_webkit_data() == 0);
+    fg_user_rc = 0;
+    fg_user_uid = 42;
     assert(!path_exists(ext_18185));
+    assert(!path_exists(nested_18185));
     assert_file_content(ext_18191, "keep-18191");
     assert_file_content(cookies_2a, "cookies-keep");
     assert_file_content(obs_2a, "rls-keep");
     assert_file_content(keep_2b, "other user");
 
-    /* 5. Unsafe DeletedCacheResources paths (../ traversal and symlinks)
-     *    must be refused without touching outside targets. */
+    /* 5. Unsafe DeletedCacheResources paths (../ traversal, symlinked file, and
+     *    symlinked intermediate directory) must be refused without touching targets. */
     {
         char shell_unsafe[1024];
         char outside[1024];
+        char outside_dir_target[1024];
         char evil_link[1024];
         mkpath(shell_unsafe, sizeof(shell_unsafe), root, "/unsafe-shell");
         mkpath(outside, sizeof(outside), root, "/unsafe-shell/outside.txt");
+        mkpath(outside_dir_target, sizeof(outside_dir_target), root,
+               "/unsafe-shell/outside-dir/target.bin");
         mkpath(evil_link, sizeof(evil_link), root, "/unsafe-shell/appcache/evil_link.bin");
 
         assert(installer_clear_origin_appcache(shell_unsafe, 18185) == -1);
         assert_file_content(outside, "do-not-delete");
+        assert_file_content(outside_dir_target, "do-not-delete-via-dir-symlink");
         assert(path_is_symlink(evil_link));
     }
 

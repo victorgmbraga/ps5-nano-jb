@@ -16,6 +16,7 @@ static size_t fake_proc_count = 0;
 
 static int load_module_calls = 0;
 static int load_module_ret = 42;
+static int fail_ex_path_only = 0;
 static char last_module_path[256];
 
 static int user_init_calls = 0;
@@ -80,6 +81,10 @@ int sceKernelLoadStartModule(const char *path, size_t args, const void *argp,
     (void)pRes;
     load_module_calls++;
     snprintf(last_module_path, sizeof(last_module_path), "%s", path ? path : "");
+    if (fail_ex_path_only && path &&
+        strcmp(path, "/system_ex/common_ex/lib/libSceShellUIUtil.sprx") == 0) {
+        return -1;
+    }
     return load_module_ret;
 }
 
@@ -114,6 +119,7 @@ static void reset_state(void) {
     fake_proc_count = 0;
     load_module_calls = 0;
     load_module_ret = 42;
+    fail_ex_path_only = 0;
     last_module_path[0] = '\0';
     user_init_calls = 0;
     fg_user_value = 0x10000001;
@@ -164,12 +170,23 @@ int main(void) {
     assert(ui_launch_calls == 1);
     assert(last_param.userId == 0x20000002u);
 
-    /* 4. Module load failure propagates -1. */
+    /* 4. Module load failure tries both /system_ex and /system fallback then returns -1. */
     reset_state();
     load_module_ret = -1;
     add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
     assert(wkal_close_browser() == -1);
+    assert(load_module_calls == 2);
+    assert(strcmp(last_module_path, "/system/common/lib/libSceShellUIUtil.sprx") == 0);
     assert(ui_launch_calls == 0);
+
+    /* 4b. Fallback to /system/common/lib/libSceShellUIUtil.sprx succeeds when /system_ex fails. */
+    reset_state();
+    fail_ex_path_only = 1;
+    add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
+    assert(wkal_close_browser() == 0);
+    assert(load_module_calls == 2);
+    assert(strcmp(last_module_path, "/system/common/lib/libSceShellUIUtil.sprx") == 0);
+    assert(ui_launch_calls == 1);
 
     /* 5. Corrupt zero-size kinfo_proc stops safely instead of looping. */
     reset_state();

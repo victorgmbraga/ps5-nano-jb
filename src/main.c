@@ -20,6 +20,7 @@
 #include <string.h>
 #include <sys/syscall.h>
 #include <sys/sysctl.h>
+#include <sys/user.h>
 #include <unistd.h>
 
 #include "wkali.h"
@@ -48,13 +49,13 @@ static void init_loopback_addr(void) {
 }
 
 static pid_t find_pid(const char *name) {
-    int mib[4] = {1, 14, 8, 0};
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
     pid_t mypid = getpid();
     pid_t pid = -1;
-    size_t buf_size;
+    size_t buf_size = 0;
     uint8_t *buf;
 
-    if (sysctl(mib, 4, 0, &buf_size, 0, 0)) {
+    if (sysctl(mib, 4, NULL, &buf_size, NULL, 0) != 0 || buf_size == 0) {
         installer_log("[WKALI] sysctl failed\n");
         return -1;
     }
@@ -64,25 +65,24 @@ static pid_t find_pid(const char *name) {
         return -1;
     }
 
-    if (sysctl(mib, 4, buf, &buf_size, 0, 0)) {
+    if (sysctl(mib, 4, buf, &buf_size, NULL, 0) != 0) {
         installer_log("[WKALI] sysctl failed\n");
         free(buf);
         return -1;
     }
 
-    /* KERN_PROC_ALL scan — raw offsets into FreeBSD 12's struct kinfo_proc
-     * as exposed by the PS5 kernel: ki_pid at offset 72, ki_tdname at 447
-     * (matches the layout used by the ps5-payload-dev SDK's klib). These
-     * are ABI-specific; re-check if the kernel struct ever changes. */
-    for (uint8_t *ptr = buf; ptr < (buf + buf_size);) {
-        int ki_structsize = *(int *)ptr;
-        pid_t ki_pid = *(pid_t *)&ptr[72];
-        char *ki_tdname = (char *)&ptr[447];
-
-        ptr += ki_structsize;
-        if (!strcmp(name, ki_tdname) && ki_pid != mypid) {
-            pid = ki_pid;
+    for (size_t off = 0; off + sizeof(struct kinfo_proc) <= buf_size;) {
+        struct kinfo_proc *ki = (struct kinfo_proc *)(buf + off);
+        if (ki->ki_structsize < (int)sizeof(struct kinfo_proc) ||
+            off + (size_t)ki->ki_structsize > buf_size) {
+            break;
         }
+        if (ki->ki_pid != mypid &&
+            (strncmp(ki->ki_tdname, name, sizeof(ki->ki_tdname)) == 0 ||
+             strncmp(ki->ki_comm, name, sizeof(ki->ki_comm)) == 0)) {
+            pid = ki->ki_pid;
+        }
+        off += (size_t)ki->ki_structsize;
     }
 
     free(buf);

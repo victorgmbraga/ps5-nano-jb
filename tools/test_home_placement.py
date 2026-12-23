@@ -228,6 +228,82 @@ def verify_fixture_dbs(app_db_path, info_db_path):
     con2.close()
 
 
+def create_legacy_fixture_dbs(app_db_path, info_db_path):
+    """Build minimal older-FW app.db / appinfo.db lacking concept tables,
+    pprHubAppUri, AppInfoJson, and tbl_conceptinfo."""
+    con = sqlite3.connect(app_db_path)
+    con.executescript(
+        """
+        CREATE TABLE tbl_contentinfo (
+            titleId TEXT PRIMARY KEY,
+            titleName TEXT,
+            dispLocation INT,
+            sortPriority INT
+        );
+        CREATE TABLE tbl_iconinfo_0395971800 (
+            titleId TEXT PRIMARY KEY,
+            dispLocation INT,
+            visible INT
+        );
+        """
+    )
+    con.executemany(
+        "INSERT INTO tbl_contentinfo VALUES (?,?,?,?)",
+        [
+            ("PPSA21564", "ASTRO BOT", 138, 100),
+            ("WKKS00001", "Nano JB", 188, 100),
+        ],
+    )
+    con.executemany(
+        "INSERT INTO tbl_iconinfo_0395971800 VALUES (?,?,?)",
+        [
+            ("PPSA21564", 138, 1),
+            ("WKKS00001", 188, 0),
+        ],
+    )
+    con.commit()
+    con.close()
+
+    con2 = sqlite3.connect(info_db_path)
+    con2.executescript(
+        """
+        CREATE TABLE tbl_appinfo (titleId TEXT, key TEXT, val);
+        """
+    )
+    con2.executemany(
+        "INSERT INTO tbl_appinfo VALUES (?,?,?)",
+        [
+            ("WKKS00001", "DISPLAYLOCATION", 188),
+            ("WKKS00001", "_sort_priority", 100),
+            ("PPSA21564", "_sort_priority", 100),
+        ],
+    )
+    con2.commit()
+    con2.close()
+
+
+def verify_legacy_fixture_dbs(app_db_path, info_db_path):
+    con = sqlite3.connect(app_db_path)
+    row = con.execute(
+        "SELECT dispLocation, sortPriority FROM tbl_contentinfo WHERE titleId='WKKS00001'"
+    ).fetchone()
+    assert row == (138, 50), row
+    ic = con.execute(
+        "SELECT dispLocation, visible FROM tbl_iconinfo_0395971800 WHERE titleId='WKKS00001'"
+    ).fetchone()
+    assert ic == (138, 1), ic
+    ppsa = con.execute(
+        "SELECT dispLocation, sortPriority FROM tbl_contentinfo WHERE titleId='PPSA21564'"
+    ).fetchone()
+    assert ppsa == (138, 100), ppsa
+    con.close()
+
+    con2 = sqlite3.connect(info_db_path)
+    kv = dict(con2.execute("SELECT key, val FROM tbl_appinfo WHERE titleId='WKKS00001'"))
+    assert kv == {"DISPLAYLOCATION": 138, "_sort_priority": 50}, kv
+    con2.close()
+
+
 def main():
     cc = os.environ.get("HOST_CC", "cc")
     with tempfile.TemporaryDirectory(prefix="wkal-home-placement-") as tmp:
@@ -292,7 +368,24 @@ def main():
             create_fixture_dbs(app_db, info_db)
             subprocess.run([db_bin, app_db, info_db], check=True)
             verify_fixture_dbs(app_db, info_db)
-            print("Home placement checks passed: pure helpers + live SQLite app.db/appinfo.db fixtures.")
+
+            legacy_app_db = os.path.join(tmp, "legacy_app.db")
+            legacy_info_db = os.path.join(tmp, "legacy_appinfo.db")
+            create_legacy_fixture_dbs(legacy_app_db, legacy_info_db)
+            subprocess.run([db_bin, legacy_app_db, legacy_info_db], check=True)
+            verify_legacy_fixture_dbs(legacy_app_db, legacy_info_db)
+
+            # Also verify missing appinfo.db (early FW without split appinfo.db)
+            no_info_app_db = os.path.join(tmp, "no_info_app.db")
+            create_legacy_fixture_dbs(no_info_app_db, os.path.join(tmp, "unused.db"))
+            subprocess.run([db_bin, no_info_app_db, os.path.join(tmp, "missing_appinfo.db")], check=True)
+            con_ni = sqlite3.connect(no_info_app_db)
+            assert con_ni.execute(
+                "SELECT dispLocation, sortPriority FROM tbl_contentinfo WHERE titleId='WKKS00001'"
+            ).fetchone() == (138, 50)
+            con_ni.close()
+
+            print("Home placement checks passed: pure helpers + live SQLite app.db/appinfo.db fixtures (FW 11.60 + legacy schemas).")
         else:
             print("Home placement checks passed: pure helpers (SQLite amalgamation not cached).")
 

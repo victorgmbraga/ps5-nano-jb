@@ -115,6 +115,10 @@ static int mock_net_set_dns_info_to_kernel(const void *info, int flags) {
     g.kernel_set_calls++;
     if (g.kernel_set_rc != 0) return g.kernel_set_rc;
     const uint32_t *w = (const uint32_t *)info;
+    /* Verify the full 64-byte buffer is initialized (trailing words zeroed). */
+    for (int i = 2; i < 16; i++) {
+        assert(w[i] == 0u);
+    }
     g.kernel_dns[0] = w[0];
     g.kernel_dns[1] = w[1];
     g.kernel_dns_count = w[0] == 0 ? 0 : (w[1] == 0 ? 1 : 2);
@@ -261,6 +265,18 @@ int main(void) {
 
     /* 9. Default host wkal_local_dns_apply(NULL) fails safely. */
     assert(wkal_local_dns_apply(NULL) == WKAL_LOCAL_DNS_ERR);
+
+    /* 10. Partial dlsym resolution (e.g. sceNetSetDnsInfoToKernel missing on old FW)
+     *     still updates RegMgr cleanly and reports PARTIAL. */
+    reset_mock();
+    g.current_profile = 1;
+    g.dns_flag[1] = 0;
+    wkal_local_dns_ops_t reg_only_ops = mock_ops;
+    reg_only_ops.net_set_dns_info_to_kernel = NULL;
+    rc = wkal_local_dns_apply_with_ops(&reg_only_ops, &res);
+    assert(rc == WKAL_LOCAL_DNS_PARTIAL);
+    assert(res.regmgr_status == WKAL_LOCAL_DNS_APPLIED);
+    assert(res.kernel_status == WKAL_LOCAL_DNS_ERR);
 
     puts("local_dns host unit tests passed.");
     return 0;

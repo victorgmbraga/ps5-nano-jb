@@ -124,13 +124,53 @@ static inline int wkal_sh_append_u16_ascii(char *dst, int *pos, int cap,
   return 0;
 }
 
+static inline int wkal_sh_is_ident_char(uint16_t c) {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+         (c >= '0' && c <= '9') || c == '_';
+}
+
+/* Case-insensitive ASCII word search inside UTF-16LE buffer (word boundaries). */
+static inline int wkal_sh_u16_contains_word_ci(const uint16_t *hay, int hay_len,
+                                               const char *word) {
+  if (!hay || hay_len <= 0 || !word || !word[0]) {
+    return 0;
+  }
+  int wlen = 0;
+  while (word[wlen] != '\0') {
+    wlen++;
+  }
+  if (wlen > hay_len) {
+    return 0;
+  }
+  int limit = hay_len - wlen;
+  for (int i = 0; i <= limit; i++) {
+    if (i > 0 && wkal_sh_is_ident_char(hay[i - 1])) {
+      continue;
+    }
+    if (i + wlen < hay_len && wkal_sh_is_ident_char(hay[i + wlen])) {
+      continue;
+    }
+    int j = 0;
+    while (j < wlen &&
+           wkal_sh_toupper(hay[i + j]) ==
+               wkal_sh_toupper((uint16_t)(unsigned char)word[j])) {
+      j++;
+    }
+    if (j == wlen) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /*
  * Rewrite an AppBrowse/ConceptBrowse/MixedItemAccessor SQLite WHERE clause
  * (UTF-16LE input from MonoString) into an ASCII/UTF-8 NUL-terminated buffer
  * excluding `title_id` on `col_expr` while preserving NULL rows.
  *
  * Returns output length (>0) on success, or -1 to leave the original string
- * untouched (unrecognized syntax, non-ASCII characters, or buffer overflow).
+ * untouched (unrecognized syntax, post-WHERE clauses, non-ASCII characters,
+ * or buffer overflow).
  */
 static inline int wkal_sh_rewrite_where_u16(const uint16_t *orig, int orig_len,
                                             const char *col_expr,
@@ -189,6 +229,22 @@ static inline int wkal_sh_rewrite_where_u16(const uint16_t *orig, int orig_len,
     return -1;
   }
 
+  /* Reject semicolons or post-WHERE clauses that cannot safely be wrapped
+   * inside AND (...). */
+  int cond_len = end - cond_start;
+  for (int i = 0; i < cond_len; i++) {
+    if (orig[cond_start + i] == ';') {
+      return -1;
+    }
+  }
+  if (wkal_sh_u16_contains_word_ci(orig + cond_start, cond_len, "ORDER") ||
+      wkal_sh_u16_contains_word_ci(orig + cond_start, cond_len, "GROUP") ||
+      wkal_sh_u16_contains_word_ci(orig + cond_start, cond_len, "HAVING") ||
+      wkal_sh_u16_contains_word_ci(orig + cond_start, cond_len, "LIMIT") ||
+      wkal_sh_u16_contains_word_ci(orig + cond_start, cond_len, "UNION")) {
+    return -1;
+  }
+
   if (wkal_sh_append_cstr(out, &pos, out_cap, " WHERE (") != 0 ||
       wkal_sh_append_cstr(out, &pos, out_cap, col_expr) != 0 ||
       wkal_sh_append_cstr(out, &pos, out_cap, " IS NULL OR ") != 0 ||
@@ -196,7 +252,7 @@ static inline int wkal_sh_rewrite_where_u16(const uint16_t *orig, int orig_len,
       wkal_sh_append_cstr(out, &pos, out_cap, " <> '") != 0 ||
       wkal_sh_append_cstr(out, &pos, out_cap, title_id) != 0 ||
       wkal_sh_append_cstr(out, &pos, out_cap, "') AND (") != 0 ||
-      wkal_sh_append_u16_ascii(out, &pos, out_cap, orig + cond_start, end - cond_start) != 0 ||
+      wkal_sh_append_u16_ascii(out, &pos, out_cap, orig + cond_start, cond_len) != 0 ||
       wkal_sh_append_cstr(out, &pos, out_cap, ") ") != 0) {
     return -1;
   }
