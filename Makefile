@@ -90,6 +90,7 @@ test:
 	$(PYTHON) tools/test_shellui_hide.py
 	$(PYTHON) tools/test_home_placement.py
 	$(PYTHON) tools/test_local_dns.py
+	$(PYTHON) tools/test_manifest.py
 	node tools/test_installer.js
 	node tools/test_selection_flow.js
 

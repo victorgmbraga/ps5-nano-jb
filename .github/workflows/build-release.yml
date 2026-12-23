@@ -76,6 +76,7 @@ jobs:
 
           echo "BUILD_VERSION=$full_version" >> "$GITHUB_ENV"
           echo "BUILD_PROFILES=$profiles" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
           {
             echo "tag=$tag"
             echo "full_version=$full_version"
@@ -135,6 +136,16 @@ jobs:
             printf '%s\t%s\t%s\t%s\n' "$profile" "$app_name" "$title_id" "$elf" >> release-assets/manifest.tsv
           done
 
+          if [[ "${TARGET_PROFILE:-all}" == "all" ]]; then
+            echo "=== Generating release manifest.json ==="
+            python3 tools/gen_release_manifest.py \
+              --assets-dir release-assets \
+              --version "$BUILD_VERSION" \
+              --tag "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --output release-assets/manifest.json
+          fi
+
       - name: Upload Installer ELFs
         uses: actions/upload-artifact@v4
         with:
@@ -191,6 +202,9 @@ jobs:
           fi
 
           elf_files=()
+          if [[ -f release-assets/manifest.json ]]; then
+            elf_files+=("release-assets/manifest.json")
+          fi
           while IFS=$'\t' read -r _profile _app_name _title_id elf; do
             [[ -n "$elf" ]] || continue
             elf_files+=("release-assets/$elf")
@@ -218,6 +232,10 @@ jobs:
               printf '| `%s` | %s | `%s` | [%s](https://github.com/%s/releases/download/%s/%s) |\n' \
                 "$profile" "$app_name" "$title_id" "$elf" "$REPO" "$TAG" "$elf"
             done < release-assets/manifest.tsv
+            if [[ -f release-assets/manifest.json ]]; then
+              printf '\n- Release metadata (for PS5 Nano Loader Manager): [manifest.json](https://github.com/%s/releases/download/%s/manifest.json)\n' \
+                "$REPO" "$TAG"
+            fi
             printf '\n## Licenses & Third-Party Notices\n\n'
             printf 'The installer and launcher components are licensed under [GPL-3.0](https://github.com/%s/blob/%s/LICENSE). Corresponding source links and full notices for all bundled payloads are listed in [THIRD_PARTY_NOTICES.md](https://github.com/%s/blob/%s/THIRD_PARTY_NOTICES.md).\n' \
               "$REPO" "$SHA" "$REPO" "$SHA"

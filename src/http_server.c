@@ -4,6 +4,7 @@
  * the cache is complete and shuts the server down).
  */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdatomic.h>
@@ -63,6 +64,17 @@ static int action_route(const char *url) {
     return strcmp(url, ROUTE_INSTALL) == 0 ||
            strcmp(url, ROUTE_EXIT) == 0 ||
            strcmp(url, ROUTE_CLEAR_WEBKIT_DATA) == 0;
+}
+
+static void write_nano_install_meta(void) {
+    char path[256];
+    snprintf(path, sizeof(path), "/user/app/%s/sce_sys/nano_meta.txt", WKAL_TITLE_ID);
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return;
+    fprintf(f, "profile=%s\nversion=%s\ntitle_id=%s\napp_name=%s\nrepo=victorgmbraga/ps5-nano-jb\n",
+            WKAL_PROFILE_ID, WKAL_FULL_VERSION, WKAL_TITLE_ID, WKAL_APP_NAME);
+    fclose(f);
 }
 
 static const FileEntry *registry_lookup(const char *url) {
@@ -173,6 +185,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                               hp_rc);
             }
 #endif
+            write_nano_install_meta();
 #if WKAL_CONFIGURE_LOCAL_DNS
             wkal_local_dns_result_t dns_res;
             int dns_rc = wkal_local_dns_apply(&dns_res);
