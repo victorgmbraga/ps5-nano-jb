@@ -159,7 +159,7 @@ def create_ps5_appcache_db(db_path):
         INSERT INTO CacheAllowsAllNetworkRequests VALUES (1, 2);
         INSERT INTO FallbackURLs VALUES ('/fallback', '/index.html', 2);
 
-        -- Origin 3: Nano Manager (port 18191) with its own external file
+        -- Origin 3: Nano Store (port 18191) with its own external file
         INSERT INTO Origins VALUES ('http_127.0.0.1_18191', 9223372036854775807);
         INSERT INTO CacheGroups (id, manifestHostHash, manifestURL, newestCache, origin)
             VALUES (4, 11828391, 'http://127.0.0.1:18191/cache.appcache', 4, 'http_127.0.0.1_18191');

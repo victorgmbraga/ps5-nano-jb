@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate release manifest.json consumed by PS5 Nano Loader Manager.
+"""Generate release manifest.json consumed by PS5 Nano Store.
 
 Publishes the PS5 Nano JB WKKS00001 variants (kstuff-ng and its combos) along
 with their SHA-256 digests, sizes, and GitHub Release download URLs so
-ps5-nano-loader's on-console Nano Manager can install and update Nano JB
+ps5-nano-store's on-console Nano Store can install and update Nano JB
 directly from victorgmbraga/ps5-nano-jb without duplicating builds.
 """
 

@@ -7,7 +7,7 @@
 <p align="center">
   Minimal, self-contained PS5 homescreen WebKit jailbreak shortcut for <b>kstuff-ng</b> (standalone &amp; combo variants).<br>
   Supports firmwares <b>3.00&ndash;13.60</b> via Wobkot Relapse.<br>
-  Derived from <a href="https://github.com/victorgmbraga/ps5-nano-loader">ps5-nano-loader</a> (fork of <a href="https://github.com/itsPLK/ps5-webkit-autoloader">itsPLK/ps5-webkit-autoloader</a>)
+  Companion to <a href="https://github.com/victorgmbraga/ps5-nano-store">ps5-nano-store</a> (originally derived from <a href="https://github.com/itsPLK/ps5-webkit-autoloader">itsPLK/ps5-webkit-autoloader</a>)
 </p>
 
 ## Why PS5 Nano JB?
@@ -36,7 +36,7 @@ All three variants share the exact same PS5 identity (`WKKS00001`, AppCache port
 | `kstuff-shadowmount` | `nano-jb-kstuff-shadowmount_vN.elf` | **Nano JB** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` |
 | `kstuff-shadowmount-nanodns` | `nano-jb-kstuff-shadowmount-nanodns_vN.elf` | **Nano JB** | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` *(auto-sets PS5 DNS to `127.0.0.1`)* |
 
-> Looking for additional Media-tab utility shortcuts (FTP, SMB, Web Server, PS5 Linux, PSWloader, etc.) or the on-console online Manager? See [victorgmbraga/ps5-nano-loader](https://github.com/victorgmbraga/ps5-nano-loader).
+> Looking for additional Media-tab utility shortcuts (FTP, SMB, Web Server, PS5 Linux, PSWloader, etc.) or the on-console app store (**Nano Store**)? See [victorgmbraga/ps5-nano-store](https://github.com/victorgmbraga/ps5-nano-store).
 > Looking for Payload Manager, `autoload.txt`, or a first install without an existing jailbreak? See [itsPLK/ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader).
 
 ## Setup Instructions

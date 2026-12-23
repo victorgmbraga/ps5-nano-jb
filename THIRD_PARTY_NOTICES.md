@@ -8,7 +8,7 @@ Build profiles under `profiles/*.json` download pinned, unmodified upstream ELF 
 
 | Component | Upstream Repository | License | Notes |
 |---|---|---|---|
-| **ps5-nano-loader** (parent derivative) | [victorgmbraga/ps5-nano-loader](https://github.com/victorgmbraga/ps5-nano-loader) | `GPL-3.0` | Parent multi-profile repository |
+| **ps5-nano-store** / **ps5-nano-loader** (companion / parent derivative) | [victorgmbraga/ps5-nano-store](https://github.com/victorgmbraga/ps5-nano-store) | `GPL-3.0` | Companion store & utility shortcut repository (successor to `ps5-nano-loader`) |
 | **ps5-webkit-autoloader** (upstream base) | [itsPLK/ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader) | `GPL-3.0` | Original base installer & repository |
 | **ps5-webkit-remote-loader** | [itsPLK/ps5-webkit-remote-loader](https://github.com/itsPLK/ps5-webkit-remote-loader) | `MIT` | `Copyright (c) 2026 itsPLK` |
 | **Wobkot** (vendored in remote-loader) | [ufm42/wobkot](https://github.com/ufm42/wobkot) | `MIT` | `Copyright (c) 2026 ufm42` |
