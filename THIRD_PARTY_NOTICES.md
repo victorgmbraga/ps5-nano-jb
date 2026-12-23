@@ -18,19 +18,23 @@ Build profiles under `profiles/*.json` download pinned, unmodified upstream ELF 
 | **ps5-syslang** (reference) | [owendswang/ps5-syslang](https://github.com/owendswang/ps5-syslang) | `GPL-3.0-or-later` | Preserved-context `xsave64`/`xrstor64` thread bootstrap pattern referenced by `launcher/shellui_hide_boot.S` |
 | **SQLite** (amalgamation `3.46.1`, downloaded on demand) | [sqlite.org](https://www.sqlite.org/) | `Public Domain` | Embedded SQLite engine linked into installers whose profile enables `display_location` or `sort_priority` (`src/home_placement.c`) |
 
-## Embedded Profile Payloads (Downloaded at Build Time)
+## Embedded Profile Payloads & Companion Installer (Downloaded at Build Time)
 
-### `kstuff-ng` (`profiles/kstuff-ng.json`, also bundled in `kstuff-shadowmount` and `kstuff-shadowmount-nanodns`)
-- **Upstream & Corresponding Source:** [EchoStretch/kstuff-ng](https://github.com/EchoStretch/kstuff-ng) (pinned tag in `profiles/kstuff-ng*.json`)
+### `kstuff-ng` (`profiles/nano-jb.json`)
+- **Upstream & Corresponding Source:** [EchoStretch/kstuff-ng](https://github.com/EchoStretch/kstuff-ng) (pinned tag in `profiles/nano-jb.json`)
 - **License:** `GPL-3.0`
 
-### `ShadowMountPlus` (`profiles/kstuff-shadowmount.json`, `profiles/kstuff-shadowmount-nanodns.json`)
-- **Upstream & Corresponding Source:** [drakmor/ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) (pinned tag in `profiles/kstuff-shadowmount*.json`)
+### `ShadowMountPlus` (`profiles/nano-jb.json`)
+- **Upstream & Corresponding Source:** [drakmor/ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) (pinned tag in `profiles/nano-jb.json`)
 - **License:** `GPL-3.0`
 
-### `nanoDNS` (`profiles/kstuff-shadowmount-nanodns.json`)
-- **Upstream & Corresponding Source:** [drakmor/nanoDNS](https://github.com/drakmor/nanoDNS) (pinned tag in `profiles/kstuff-shadowmount-nanodns.json`)
+### `nanoDNS` (`profiles/nano-jb.json`)
+- **Upstream & Corresponding Source:** [drakmor/nanoDNS](https://github.com/drakmor/nanoDNS) (pinned tag in `profiles/nano-jb.json`)
 - **License:** `GPL-3.0`
+
+### `PS5 Nano Store` companion installer (`profiles/nano-jb.json`)
+- **Upstream & Corresponding Source:** [victorgmbraga/ps5-nano-store](https://github.com/victorgmbraga/ps5-nano-store) (pinned `nano-store-shortcut_v*.elf` in `profiles/nano-jb.json`)
+- **License:** `GPL-3.0` (see `ps5-nano-store`'s `THIRD_PARTY_NOTICES.md` for embedded Mbed TLS, libcurl, and Mozilla CA notices)
 
 ## Trademarks
 

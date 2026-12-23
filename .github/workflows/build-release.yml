@@ -57,12 +57,12 @@ jobs:
           else
             profile_id="$(PROFILE="$target" python3 tools/profile_config.py --get id)"
             profiles="$profile_id"
-            if [[ "$profile_id" == "kstuff-ng" || -n "${CUSTOM_VERSION:-}" ]]; then
+            if [[ "$profile_id" == "nano-jb" || -n "${CUSTOM_VERSION:-}" ]]; then
               tag="v${full_version}"
             else
               tag="v${profile_id}-${full_version}"
             fi
-            if [[ "$profile_id" == "kstuff-ng" ]]; then
+            if [[ "$profile_id" == "nano-jb" ]]; then
               mark_latest="true"
             else
               mark_latest="false"
@@ -222,9 +222,9 @@ jobs:
             cat <<'HEADER'
           ## Downloads
 
-          Pick **one** installer — all variants share the same PS5 identity (`WKKS00001`, Games tab 1st slot, RAM-only auto-hide) and cleanly replace each other:
+          Unified all-in-one installer (**kstuff-ng** + **ShadowMountPlus** + **nanoDNS** with automatic `127.0.0.1` DNS setup, Games tab 1st slot, RAM-only auto-hide, and automatic **[PS5 Nano Store](https://github.com/victorgmbraga/ps5-nano-store)** installation):
 
-          | Variant (`PROFILE=`) | Homescreen App | Title ID | File |
+          | Profile (`PROFILE=`) | Homescreen App | Title ID | File |
           |---|---|---|---|
           HEADER
             while IFS=$'\t' read -r profile app_name title_id elf; do
@@ -233,7 +233,7 @@ jobs:
                 "$profile" "$app_name" "$title_id" "$elf" "$REPO" "$TAG" "$elf"
             done < release-assets/manifest.tsv
             if [[ -f release-assets/manifest.json ]]; then
-              printf '\n- Release metadata (for PS5 Nano Loader Manager): [manifest.json](https://github.com/%s/releases/download/%s/manifest.json)\n' \
+              printf '\n- Release metadata (for PS5 Nano Store): [manifest.json](https://github.com/%s/releases/download/%s/manifest.json)\n' \
                 "$REPO" "$TAG"
             fi
             printf '\n## Licenses & Third-Party Notices\n\n'

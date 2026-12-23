@@ -48,8 +48,8 @@ def main():
         require(m["schema"] == 1, "unexpected schema")
         require(m["version"] == "6" and m["tag"] == "v6", "unexpected version/tag")
         require(m["repo"] == "victorgmbraga/ps5-nano-jb", "unexpected repo")
-        require(len(m["profiles"]) == 3, f"expected 3 profiles, got {len(m['profiles'])}")
-        require(m["profiles"][0]["id"] == "kstuff-ng", "kstuff-ng must be first")
+        require(len(m["profiles"]) == 1, f"expected 1 unified profile, got {len(m['profiles'])}")
+        require(m["profiles"][0]["id"] == "nano-jb", "nano-jb must be first")
 
         by_id = {e["id"]: e for e in m["profiles"]}
         for pid, (elf_name, size, sha) in expected.items():
@@ -60,8 +60,10 @@ def main():
             require(e["elf"] == elf_name and e["size"] == size and e["sha256"] == sha, f"digest mismatch for {pid}")
             require(e["url"] == f"https://github.com/victorgmbraga/ps5-nano-jb/releases/download/v6/{elf_name}", "bad url")
 
-        require("auto DNS 127.0.0.1" in by_id["kstuff-shadowmount-nanodns"]["summary"],
-                "nanodns summary must note auto DNS 127.0.0.1")
+        require("auto DNS 127.0.0.1" in by_id["nano-jb"]["summary"],
+                "nano-jb summary must note auto DNS 127.0.0.1")
+        require("installs Nano Store" in by_id["nano-jb"]["summary"],
+                "nano-jb summary must note automatic Nano Store installation")
 
         empty = os.path.join(tmp, "empty")
         os.makedirs(empty)

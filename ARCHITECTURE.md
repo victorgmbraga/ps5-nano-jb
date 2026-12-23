@@ -1,9 +1,10 @@
 # PS5 Nano JB architecture
 
-This repository installs an offline PS5 homescreen jailbreak shortcut (`WKKS00001`)
-bundling a modular HTML page built from `third_party/ps5-webkit-remote-loader`
-and an embedded one-shot launcher for **kstuff-ng** (standalone or sequential
-combo variants with **ShadowMountPlus** and **nanoDNS**).
+This repository installs the unified offline PS5 homescreen jailbreak shortcut
+(`WKKS00001`, **Nano JB**) bundling a modular HTML page built from
+`third_party/ps5-webkit-remote-loader` and an embedded one-shot launcher for
+**kstuff-ng** + **ShadowMountPlus** + **nanoDNS** (with automatic `127.0.0.1`
+DNS setup and automatic companion installation of **PS5 Nano Store**).
 
 Remote-loader owns WebKit, the Wobkot firmware implementation, native-call ROP,
 Relapse, the shared native installer helpers, and the SDK Docker recipe. This
@@ -16,8 +17,8 @@ assets and log prefix. Remote-loader has no dependency on this repository.
 directory (`index.html`, `style.css`, `app.js`, `src/wobkot_bootstrap.js`,
 `src/wobkot_adapter.js`, `src/utils/int64.js`, `vendor/wobkot/`, and `shared/`),
 omitting remote-loader's `site.js`, `loader.js`, `standalone.js`, `net.js`, and
-`payloads/` layers. The homescreen build embeds `<profile>-launcher.elf` and
-`kexp*.bin` in `shared/` (default: `kstuff-ng-launcher.elf`).
+`payloads/` layers. The homescreen build embeds `nano-jb-launcher.elf` and
+`kexp*.bin` in `shared/`.
 The entry page (`index.html`) is lightweight (~0.9 KB), while all scripts, Wobkot
 firmware data, and binaries are pre-cached individually via HTML5 AppCache
 (`cache.appcache`) and requested via standard relative URLs. This keeps the
@@ -41,10 +42,9 @@ The homescreen page runs `frontend/autoloader/app.js` directly:
    (`pshomeui:navigateToHome?bootCondition=psButton`), applies the
    signature-based `SceShellCore` service-ID whitespace guard in RAM, waits
    briefly for WebKit/kernel memory pressure to settle, and then executes the
-   active variant's payload plan (`launcher/runner_plan.c`):
-   - `kstuff-ng`: `kstuff.elf`
-   - `kstuff-shadowmount`: `kstuff.elf` → `shadowmountplus.elf`
-   - `kstuff-shadowmount-nanodns`: `kstuff.elf` → `shadowmountplus.elf` → `nanodns.elf`
+   unified payload plan (`launcher/runner_plan.c`):
+   `kstuff.elf` → `shadowmountplus.elf` → `nanodns.elf`, followed by
+   `wkal_local_dns_apply()` (`src/local_dns.c`).
 
    Each ELF is stored raw-DEFLATE compressed inside `runner.elf` (keeping
    AppCache, WebKit heap, and `SceRedisServer` mappings lean) and inflated one
@@ -125,31 +125,23 @@ invoke Wobkot directly without remote-loader's socket/queue modules, and trigger
 a `window.close()` fallback when done. No external web resources are required
 after the AppCache installation completes.
 
-Variant profiles live in `profiles/<id>.json` and are resolved by
-`tools/profile_config.py` (selected via `PROFILE`, default `kstuff-ng`).
-The combo profiles declare `"variant_of": "kstuff-ng"` so they share the exact
-`WKKS00001` / `18182` / `wkks.elf` PS5 identity as mutually exclusive install
-choices. `tools/profile_config.py --sync-header` generates
-`include/wkali_profile.h` for the native installer and launcher, and
-`tools/gen_version.py` populates `assets/param.json`.
-
-`tools/download_deps.sh` fetches each GitHub release asset in the active profile
-and verifies it against its pinned SHA-256 digest (caching a sidecar under
-`build/deps/<id>/` for offline rebuilds), or verifies a local ELF when
-`payload.path` is configured. `kexp` is the binary bundled by remote-loader.
-Initialize submodules recursively because remote-loader pins Wobkot as its own
-submodule:
-
-```sh
-git submodule update --init --recursive
-```
+The unified profile lives in `profiles/nano-jb.json` and is resolved by
+`tools/profile_config.py` (selected via `PROFILE`, default `nano-jb`). It
+declares `companion_installer` pointing to the pinned, SHA-256-verified
+`nano-store-shortcut_v*.elf` release from `victorgmbraga/ps5-nano-store`.
+`tools/gen_companion_asset.py` embeds that companion ELF inside `installer.elf`
+only (never inside the homescreen AppCache / `nano-jb-launcher.elf`). After
+**Nano JB** finishes installing, closing `SceNKWebProcess`, and stopping MHD on
+`:18182`, `src/companion_install.c` checks `/user/app/WKMG00001/sce_sys/nano_meta.txt`
+and spawns the embedded **Nano Store** installer via `elfldr_spawn()` whenever
+`WKMG00001` is missing, legacy (`ps5-nano-loader` / `nano-manager`), or older
+than the bundled version — skipping automatically when an equal or newer
+**Nano Store** is already installed so it never downgrades.
 
 The stable and pre-release workflows share one build and publish workflow
 (`.github/workflows/build-release.yml`). Pushes to `main` automatically build
-and publish a sequential release (`v1`, `v2`, ...) containing all three variant
-installers (`nano-jb-kstuff-ng_vN.elf`, `nano-jb-kstuff-shadowmount_vN.elf`,
-`nano-jb-kstuff-shadowmount-nanodns_vN.elf`); manual dispatches can target `all`
-or a single variant.
+and publish a sequential release (`v1`, `v2`, ...) containing the unified
+installer (`nano-jb_vN.elf`) and `manifest.json`.
 
 ## Offline installation
 

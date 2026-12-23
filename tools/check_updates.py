@@ -200,7 +200,10 @@ def main(argv=None):
     release_cache = {}
 
     for profile in profiles:
-        for payload in profile["payloads"]:
+        items = list(profile["payloads"])
+        if profile.get("companion_installer"):
+            items.append(profile["companion_installer"])
+        for payload in items:
             if payload["source"] != "github":
                 continue
             repo = payload["repo"]

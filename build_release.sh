@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Build the versioned installer ELF for the selected kstuff-ng profile (default: kstuff-ng).
+# Build the versioned installer ELF for PS5 Nano JB (default: nano-jb).
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ "$#" -ne 0 ]; then
-    echo "Usage: PROFILE=kstuff-ng|kstuff-shadowmount|kstuff-shadowmount-nanodns BUILD_TYPE=stable|dev|pre-release CUSTOM_VERSION=<suffix> ./build_release.sh" >&2
+    echo "Usage: PROFILE=nano-jb BUILD_TYPE=stable|dev|pre-release CUSTOM_VERSION=<suffix> ./build_release.sh" >&2
     exit 1
 fi
-PROFILE="${PROFILE:-kstuff-ng}"
+PROFILE="${PROFILE:-nano-jb}"
 export PROFILE
 ELF_PREFIX="$(python3 tools/profile_config.py --get elf_prefix)"
 BUILD_VERSION="$(python3 tools/gen_version.py --print)"
@@ -33,7 +33,8 @@ ENV_ARGS=(
     -e "CUSTOM_VERSION=${CUSTOM_VERSION:-}"
 )
 for var in GITHUB_TOKEN APP_NAME TITLE_ID WKALI_PORT THREAD_NAME ELF_PREFIX ICON_PATH \
-           DISPLAY_LOCATION SORT_PRIORITY HIDE_AFTER_LAUNCH \
+           DISPLAY_LOCATION SORT_PRIORITY HIDE_AFTER_LAUNCH CONFIGURE_LOCAL_DNS \
+           COMPANION_INSTALLER COMPANION_BIN \
            PAYLOAD_NAME PAYLOAD_PROCESS_NAME PAYLOAD_REPO PAYLOAD_TAG PAYLOAD_ASSET \
            PAYLOAD_SHA256 PAYLOAD_BIN PAYLOAD_DEDUP KSTUFF_TAG KSTUFF_SHA256; do
     if [ "${!var+x}" = "x" ]; then

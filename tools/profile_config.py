@@ -33,7 +33,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROFILES_DIR = os.path.join(REPO, "profiles")
 PROFILE_HEADER = os.path.join(REPO, "include", "wkali_profile.h")
-DEFAULT_PROFILE = "kstuff-ng"
+DEFAULT_PROFILE = "nano-jb"
 MAX_COMBO_PAYLOADS = 8
 
 # Reserved upstream identities that checked-in fork profiles must never collide with:
@@ -260,7 +260,7 @@ def _normalize_payload(raw_payload, idx, profile_id, app_name, deps_dir, base_di
     payload_repo = str((env.get("PAYLOAD_REPO") if is_primary else None) or default_repo).strip()
     if is_primary and env.get("PAYLOAD_TAG"):
         payload_tag = env["PAYLOAD_TAG"].strip()
-    elif is_primary and profile_id == "kstuff-ng" and env.get("KSTUFF_TAG"):
+    elif is_primary and profile_id in ("nano-jb", "kstuff-ng") and env.get("KSTUFF_TAG"):
         payload_tag = env["KSTUFF_TAG"].strip()
     else:
         payload_tag = default_tag
@@ -271,7 +271,7 @@ def _normalize_payload(raw_payload, idx, profile_id, app_name, deps_dir, base_di
     explicit_sha = None
     if is_primary and "PAYLOAD_SHA256" in env:
         explicit_sha = env["PAYLOAD_SHA256"].strip().lower()
-    elif is_primary and profile_id == "kstuff-ng" and "KSTUFF_SHA256" in env:
+    elif is_primary and profile_id in ("nano-jb", "kstuff-ng") and "KSTUFF_SHA256" in env:
         explicit_sha = env["KSTUFF_SHA256"].strip().lower()
 
     source_overridden = (
@@ -494,6 +494,77 @@ def load_profile(profile_spec=None, env=None):
         seen_procs.add(norm["process_name"])
         payloads.append(norm)
 
+    companion_installer = None
+    raw_comp = raw.get("companion_installer")
+    comp_enabled_env = env.get("COMPANION_INSTALLER")
+    comp_enabled = (
+        _parse_bool(comp_enabled_env, "COMPANION_INSTALLER")
+        if comp_enabled_env not in (None, "")
+        else True
+    )
+    if raw_comp is not None and comp_enabled:
+        if not isinstance(raw_comp, dict):
+            raise ProfileError(f"Profile {profile_id!r} 'companion_installer' must be a JSON object")
+        comp_name = _check_display_text(raw_comp.get("name", ""), "companion_installer.name")
+        comp_profile_id = str(raw_comp.get("profile_id", "")).strip()
+        if not RE_ID.match(comp_profile_id):
+            raise ProfileError(f"Invalid companion_installer.profile_id {comp_profile_id!r}")
+        comp_tid = str(raw_comp.get("title_id", "")).strip()
+        if not RE_TITLE_ID.match(comp_tid):
+            raise ProfileError(f"Invalid companion_installer.title_id {comp_tid!r}")
+        if comp_tid == title_id:
+            raise ProfileError(f"Profile {profile_id!r} companion_installer.title_id cannot equal own title_id")
+        if comp_tid in RESERVED_UPSTREAM_TITLE_IDS:
+            raise ProfileError(f"Profile {profile_id!r} companion_installer.title_id collides with reserved {comp_tid}")
+        comp_thread = str(raw_comp.get("thread_name", "")).strip()
+        if not RE_THREAD_NAME.match(comp_thread):
+            raise ProfileError(f"Invalid companion_installer.thread_name {comp_thread!r}")
+        if comp_thread == thread_name:
+            raise ProfileError(f"Profile {profile_id!r} companion_installer.thread_name cannot equal own thread_name")
+
+        comp_local = (env.get("COMPANION_BIN") or "").strip() or str(raw_comp.get("path") or "").strip()
+        comp_repo = str(raw_comp.get("repo") or "").strip()
+        comp_tag = str(raw_comp.get("tag") or "").strip()
+        comp_asset = str(raw_comp.get("asset") or "").strip()
+        comp_sha = "" if (env.get("COMPANION_BIN") or "").strip() else str(raw_comp.get("sha256") or "").strip().lower()
+        if comp_sha and not RE_SHA256.match(comp_sha):
+            raise ProfileError(f"Invalid companion_installer.sha256 {comp_sha!r}")
+
+        if comp_local:
+            comp_source = "local"
+            comp_dest = _resolve_repo_path(comp_local, base_dir)
+            if not comp_asset:
+                comp_asset = os.path.basename(comp_dest)
+        else:
+            if not comp_repo or not comp_tag or not comp_asset:
+                raise ProfileError(
+                    f"Profile {profile_id!r} companion_installer must define 'path' or 'repo', 'tag', and 'asset'"
+                )
+            if not RE_REPO.match(comp_repo):
+                raise ProfileError(f"Invalid companion_installer.repo {comp_repo!r}")
+            if RE_CONTROL.search(comp_tag) or " " in comp_tag:
+                raise ProfileError(f"Invalid companion_installer.tag {comp_tag!r}")
+            if "/" in comp_asset or "\\" in comp_asset or comp_asset in (".", ".."):
+                raise ProfileError(f"Invalid companion_installer.asset {comp_asset!r}")
+            comp_source = "github"
+            comp_dest = os.path.join(deps_dir, comp_asset)
+            if comp_dest in used_dests:
+                comp_dest = os.path.join(deps_dir, f"companion_{comp_asset}")
+
+        used_dests.add(comp_dest)
+        companion_installer = {
+            "name": comp_name,
+            "profile_id": comp_profile_id,
+            "title_id": comp_tid,
+            "thread_name": comp_thread,
+            "source": comp_source,
+            "repo": comp_repo,
+            "tag": comp_tag,
+            "asset": comp_asset,
+            "sha256": comp_sha,
+            "dest": comp_dest,
+        }
+
     return {
         "id": profile_id,
         "variant_of": variant_of,
@@ -508,6 +579,7 @@ def load_profile(profile_spec=None, env=None):
         "sort_priority": sort_priority,
         "hide_after_launch": hide_after_launch,
         "configure_local_dns": configure_local_dns,
+        "companion_installer": companion_installer,
         "deps_dir": deps_dir,
         "deps_stamp": deps_stamp,
         "launcher_name": launcher_name,
@@ -525,6 +597,7 @@ def c_string(value):
 
 def header_text(profile):
     payload = profile["payload"]
+    comp = profile.get("companion_installer")
     return (
         "#pragma once\n"
         "/* Auto-generated by tools/profile_config.py - do not edit. */\n"
@@ -542,6 +615,13 @@ def header_text(profile):
         f'#define WKAL_SORT_PRIORITY {profile["sort_priority"] or 0}\n'
         f'#define WKAL_HIDE_AFTER_LAUNCH {1 if profile["hide_after_launch"] else 0}\n'
         f'#define WKAL_CONFIGURE_LOCAL_DNS {1 if profile["configure_local_dns"] else 0}\n'
+        f'#define WKAL_HAS_COMPANION_INSTALLER {1 if comp else 0}\n'
+        f'#define WKAL_COMPANION_NAME {c_string(comp["name"] if comp else "")}\n'
+        f'#define WKAL_COMPANION_PROFILE_ID {c_string(comp["profile_id"] if comp else "")}\n'
+        f'#define WKAL_COMPANION_TITLE_ID {c_string(comp["title_id"] if comp else "")}\n'
+        f'#define WKAL_COMPANION_THREAD_NAME {c_string(comp["thread_name"] if comp else "")}\n'
+        f'#define WKAL_COMPANION_REPO {c_string(comp["repo"] if comp else "")}\n'
+        f'#define WKAL_COMPANION_TAG {c_string(comp["tag"] if comp else "")}\n'
     )
 
 
@@ -567,6 +647,7 @@ def sync_profile_header(profile=None, dest=PROFILE_HEADER):
 def flat_fields(profile):
     payload = profile["payload"]
     payload_dests = [p["dest"] for p in profile["payloads"]]
+    comp = profile.get("companion_installer")
     return {
         "id": profile["id"],
         "variant_of": profile["variant_of"],
@@ -582,6 +663,10 @@ def flat_fields(profile):
         "home_placement": "1" if (profile["display_location"] or profile["sort_priority"]) else "0",
         "hide_after_launch": "1" if profile["hide_after_launch"] else "0",
         "configure_local_dns": "1" if profile["configure_local_dns"] else "0",
+        "has_companion": "1" if comp else "0",
+        "companion_name": comp["name"] if comp else "",
+        "companion_title_id": comp["title_id"] if comp else "",
+        "companion_bin": comp["dest"] if comp else "",
         "deps_dir": profile["deps_dir"],
         "deps_stamp": profile["deps_stamp"],
         "launcher_name": profile["launcher_name"],
@@ -619,6 +704,8 @@ def make_vars_text(profile):
         f"PROFILE_SORT_PRIORITY := {mk_escape(fields['sort_priority'])}\n"
         f"PROFILE_HOME_PLACEMENT := {mk_escape(fields['home_placement'])}\n"
         f"PROFILE_CONFIGURE_LOCAL_DNS := {mk_escape(fields['configure_local_dns'])}\n"
+        f"PROFILE_HAS_COMPANION := {mk_escape(fields['has_companion'])}\n"
+        f"COMPANION_BIN := {mk_escape(fields['companion_bin'])}\n"
     )
 
 
@@ -666,6 +753,12 @@ def validate_all_profiles(profiles_dir=PROFILES_DIR):
                 raise ProfileError(
                     f"Checked-in GitHub archive profile {pid!r} payload[{idx}] ({item['name']}) must pin asset_sha256"
                 )
+
+        comp = p.get("companion_installer")
+        if comp and comp["source"] == "github" and not comp["sha256"]:
+            raise ProfileError(
+                f"Checked-in GitHub profile {pid!r} companion_installer ({comp['name']}) must pin sha256"
+            )
 
         by_id[pid] = p
         seen_elf_prefixes[elf_prefix] = pid

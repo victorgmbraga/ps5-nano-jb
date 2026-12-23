@@ -34,86 +34,66 @@ def expect_profile_error(fn, label):
 
 
 def main():
-    # 1. Checked-in profiles must validate cleanly and avoid upstream collisions.
+    # 1. Checked-in profile must validate cleanly and avoid upstream collisions.
     checked_in = profile_config.validate_all_profiles()
     checked_in_ids = {p["id"] for p in checked_in}
-    expected_ids = {
-        "kstuff-ng",
-        "kstuff-shadowmount",
-        "kstuff-shadowmount-nanodns",
-    }
-    require(checked_in_ids == expected_ids, f"unexpected checked-in profiles: {sorted(checked_in_ids)}")
+    require(checked_in_ids == {"nano-jb"}, f"unexpected checked-in profiles: {sorted(checked_in_ids)}")
 
-    default = profile_config.load_profile("kstuff-ng", env={})
+    default = profile_config.load_profile(env={})
+    require(default["id"] == "nano-jb", f"expected default profile nano-jb, got {default['id']}")
     require(default["app_name"] == "Nano JB", f"unexpected app_name: {default['app_name']}")
     require(default["title_id"] == "WKKS00001", f"unexpected title_id: {default['title_id']}")
     require(default["port"] == 18182, f"unexpected port: {default['port']}")
     require(default["thread_name"] == "wkks.elf", f"unexpected thread_name: {default['thread_name']}")
-    require(default["elf_prefix"] == "nano-jb-kstuff-ng", f"unexpected elf_prefix: {default['elf_prefix']}")
-    require(default["payload"]["process_name"] == "kstuff.elf", "unexpected payload process_name")
-    require(default["payload"]["deduplicate"] is True, "kstuff-ng must deduplicate")
+    require(default["elf_prefix"] == "nano-jb", f"unexpected elf_prefix: {default['elf_prefix']}")
     require(default["display_location"] == 138, f"unexpected display_location: {default['display_location']}")
     require(default["sort_priority"] == 50, f"unexpected sort_priority: {default['sort_priority']}")
-    require(default["hide_after_launch"] is True, "kstuff-ng must enable hide_after_launch")
-    require(default["configure_local_dns"] is False, "kstuff-ng must not enable configure_local_dns")
-    require(len(default["payloads"]) == 1, "kstuff-ng must have 1 payload")
-
-    ks_sm = profile_config.load_profile("kstuff-shadowmount", env={})
-    require(ks_sm["app_name"] == "Nano JB", f"unexpected app_name: {ks_sm['app_name']}")
-    require(ks_sm["variant_of"] == "kstuff-ng", "kstuff-shadowmount must be a variant of kstuff-ng")
-    require(ks_sm["title_id"] == "WKKS00001" and ks_sm["port"] == 18182 and ks_sm["thread_name"] == "wkks.elf",
-            "kstuff-shadowmount must share kstuff-ng PS5 identity")
-    require(ks_sm["display_location"] == 138 and ks_sm["sort_priority"] == 50 and ks_sm["hide_after_launch"] is True,
-            "kstuff-shadowmount must inherit Games-tab placement and auto-hide")
-    require(ks_sm["configure_local_dns"] is False, "kstuff-shadowmount must not enable configure_local_dns")
-    require(ks_sm["elf_prefix"] == "nano-jb-kstuff-shadowmount", "unexpected kstuff-shadowmount elf_prefix")
-    require(len(ks_sm["payloads"]) == 2, f"expected 2 payloads, got {len(ks_sm['payloads'])}")
-    require(ks_sm["payloads"][0]["process_name"] == "kstuff.elf" and ks_sm["payloads"][0]["delay_after_ms"] == 1500,
-            "unexpected kstuff-ng step in kstuff-shadowmount")
+    require(default["hide_after_launch"] is True, "nano-jb must enable hide_after_launch")
+    require(default["configure_local_dns"] is True, "nano-jb must enable configure_local_dns")
+    require(len(default["payloads"]) == 3, f"expected 3 payloads, got {len(default['payloads'])}")
+    require(default["payloads"][0]["process_name"] == "kstuff.elf" and default["payloads"][0]["delay_after_ms"] == 1500,
+            "unexpected kstuff-ng step in nano-jb")
     require(
-        ks_sm["payloads"][1]["repo"] == "drakmor/ShadowMountPlus"
-        and ks_sm["payloads"][1]["asset"] == "ShadowMountPlus_1.7beta13.zip"
-        and ks_sm["payloads"][1]["archive_member"] == "shadowmountplus.elf"
-        and os.path.basename(ks_sm["payloads"][1]["dest"]) == "shadowmountplus.elf",
-        "unexpected ShadowMountPlus step in kstuff-shadowmount",
+        default["payloads"][1]["repo"] == "drakmor/ShadowMountPlus"
+        and default["payloads"][1]["asset"] == "ShadowMountPlus_1.7beta13.zip"
+        and default["payloads"][1]["archive_member"] == "shadowmountplus.elf"
+        and os.path.basename(default["payloads"][1]["dest"]) == "shadowmountplus.elf",
+        "unexpected ShadowMountPlus step in nano-jb",
     )
+    require(default["payloads"][2]["repo"] == "drakmor/nanoDNS" and default["payloads"][2]["asset"] == "nanodns.elf",
+            "unexpected nanoDNS step in nano-jb")
 
-    ks_sm_dns = profile_config.load_profile("kstuff-shadowmount-nanodns", env={})
-    require(ks_sm_dns["app_name"] == "Nano JB", f"unexpected app_name: {ks_sm_dns['app_name']}")
-    require(ks_sm_dns["variant_of"] == "kstuff-ng", "kstuff-shadowmount-nanodns must be a variant of kstuff-ng")
-    require(ks_sm_dns["title_id"] == "WKKS00001" and ks_sm_dns["port"] == 18182 and ks_sm_dns["thread_name"] == "wkks.elf",
-            "kstuff-shadowmount-nanodns must share kstuff-ng PS5 identity")
-    require(ks_sm_dns["display_location"] == 138 and ks_sm_dns["sort_priority"] == 50 and ks_sm_dns["hide_after_launch"] is True,
-            "kstuff-shadowmount-nanodns must inherit Games-tab placement and auto-hide")
-    require(ks_sm_dns["configure_local_dns"] is True,
-            "kstuff-shadowmount-nanodns must enable configure_local_dns")
-    require(ks_sm_dns["elf_prefix"] == "nano-jb-kstuff-shadowmount-nanodns",
-            "unexpected kstuff-shadowmount-nanodns elf_prefix")
-    require(len(ks_sm_dns["payloads"]) == 3, f"expected 3 payloads, got {len(ks_sm_dns['payloads'])}")
-    require(ks_sm_dns["payloads"][2]["repo"] == "drakmor/nanoDNS" and ks_sm_dns["payloads"][2]["asset"] == "nanodns.elf",
-            "unexpected nanoDNS step in kstuff-shadowmount-nanodns")
+    comp = default.get("companion_installer")
+    require(comp is not None, "nano-jb must configure companion_installer for Nano Store")
+    require(comp["name"] == "Nano Store" and comp["profile_id"] == "nano-store", "unexpected companion name/profile_id")
+    require(comp["title_id"] == "WKMG00001" and comp["thread_name"] == "wkmn.elf", "unexpected companion identity")
+    require(comp["repo"] == "victorgmbraga/ps5-nano-store" and bool(comp["sha256"]), "unexpected companion repo/sha256")
 
-    # Legacy KSTUFF_TAG override drops the old pinned SHA-256 unless explicitly provided.
+    # Legacy KSTUFF_TAG override drops the old pinned SHA-256 unless explicitly provided,
+    # and behavior flags / COMPANION_INSTALLER=0 override cleanly.
     overridden = profile_config.load_profile(
-        "kstuff-ng",
-        env={"KSTUFF_TAG": "v9.99", "HIDE_AFTER_LAUNCH": "0", "DISPLAY_LOCATION": "0", "SORT_PRIORITY": "0"},
+        "nano-jb",
+        env={
+            "KSTUFF_TAG": "v9.99",
+            "HIDE_AFTER_LAUNCH": "0",
+            "DISPLAY_LOCATION": "0",
+            "SORT_PRIORITY": "0",
+            "CONFIGURE_LOCAL_DNS": "0",
+            "COMPANION_INSTALLER": "0",
+        },
     )
     require(overridden["payload"]["tag"] == "v9.99", "KSTUFF_TAG override failed")
     require(overridden["payload"]["sha256"] == "", "stale SHA-256 must be cleared on tag override")
     require(overridden["hide_after_launch"] is False, "HIDE_AFTER_LAUNCH=0 env override failed")
     require(overridden["display_location"] is None, "DISPLAY_LOCATION=0 env override failed")
     require(overridden["sort_priority"] is None, "SORT_PRIORITY=0 env override failed")
+    require(overridden["configure_local_dns"] is False, "CONFIGURE_LOCAL_DNS=0 env override failed")
+    require(overridden["companion_installer"] is None, "COMPANION_INSTALLER=0 env override failed")
 
-    overridden_dns = profile_config.load_profile(
-        "kstuff-shadowmount-nanodns",
-        env={"CONFIGURE_LOCAL_DNS": "0"},
-    )
-    require(overridden_dns["configure_local_dns"] is False, "CONFIGURE_LOCAL_DNS=0 env override failed")
-
-    # Verify default kstuff-ng param.json includes displayLocation=138
+    # Verify default nano-jb param.json includes displayLocation=138
     kstuff_param = json.loads(gen_version.render_param_json(default, {"title": "0.9.1", "custom": ""}).decode("utf-8"))
-    require(kstuff_param.get("displayLocation") == 138, "kstuff-ng param.json must set displayLocation=138")
-    require(kstuff_param.get("applicationCategoryType") == 65536, "kstuff-ng param.json must keep applicationCategoryType=65536")
+    require(kstuff_param.get("displayLocation") == 138, "nano-jb param.json must set displayLocation=138")
+    require(kstuff_param.get("applicationCategoryType") == 65536, "nano-jb param.json must keep applicationCategoryType=65536")
 
     with tempfile.TemporaryDirectory(prefix="wkal-profiles-") as tmp:
         # 2. Custom local-payload profile end-to-end (header, param.json, deps, page, registry).
@@ -183,6 +163,7 @@ def main():
             "#define WKAL_SORT_PRIORITY 0",
             "#define WKAL_HIDE_AFTER_LAUNCH 0",
             "#define WKAL_CONFIGURE_LOCAL_DNS 0",
+            "#define WKAL_HAS_COMPANION_INSTALLER 0",
         ):
             require(snippet in hdr, f"missing in generated wkali_profile.h: {snippet}")
 
@@ -586,21 +567,21 @@ def main():
         # and compares .zip asset digests against asset_sha256.
         mock_sm_rel = [
             {
-                "tag_name": ks_sm["payloads"][1]["tag"],
+                "tag_name": default["payloads"][1]["tag"],
                 "draft": False,
                 "html_url": "https://example.invalid/sm",
                 "published_at": "2026-12-22T00:00:00Z",
                 "assets": [
                     {
-                        "name": ks_sm["payloads"][1]["asset"],
-                        "digest": "sha256:" + ks_sm["payloads"][1]["asset_sha256"],
+                        "name": default["payloads"][1]["asset"],
+                        "digest": "sha256:" + default["payloads"][1]["asset_sha256"],
                     }
                 ],
             }
         ]
-        res_sm = check_updates.compare_profile_release(ks_sm, mock_sm_rel, payload=ks_sm["payloads"][1])
+        res_sm = check_updates.compare_profile_release(default, mock_sm_rel, payload=default["payloads"][1])
         require(
-            res_sm["profile"] == "kstuff-shadowmount/ShadowMountPlus" and res_sm["status"] == "up-to-date",
+            res_sm["profile"] == "nano-jb/ShadowMountPlus" and res_sm["status"] == "up-to-date",
             f"unexpected combo update check result: {res_sm}",
         )
 
@@ -615,7 +596,7 @@ def main():
                 ],
             }
         ]
-        res_sm_zip = check_updates.compare_profile_release(ks_sm, mock_sm_next_zip, payload=ks_sm["payloads"][1])
+        res_sm_zip = check_updates.compare_profile_release(default, mock_sm_next_zip, payload=default["payloads"][1])
         require(
             res_sm_zip["update_available"] is True and res_sm_zip["latest_asset"] == "ShadowMountPlus_1.7beta14.zip",
             f"zip-to-zip update detection failed: {res_sm_zip}",
@@ -632,10 +613,32 @@ def main():
                 ],
             }
         ]
-        res_sm_elf = check_updates.compare_profile_release(ks_sm, mock_sm_bare_elf, payload=ks_sm["payloads"][1])
+        res_sm_elf = check_updates.compare_profile_release(default, mock_sm_bare_elf, payload=default["payloads"][1])
         require(
             res_sm_elf["update_available"] is True and res_sm_elf["latest_asset"] == "shadowmountplus.elf",
             f"zip-to-elf update detection failed: {res_sm_elf}",
+        )
+
+        # Companion installer update detection (multi-ELF ps5-nano-store release)
+        mock_store_next = [
+            {
+                "tag_name": "v99",
+                "draft": False,
+                "html_url": "https://example.invalid/store-v99",
+                "published_at": "2026-12-31T00:00:00Z",
+                "assets": [
+                    {"name": "nano-store_v99.elf", "digest": "sha256:" + "1" * 64},
+                    {"name": "nano-store-elfldr_v99.elf", "digest": "sha256:" + "2" * 64},
+                    {"name": "nano-store-shortcut_v99.elf", "digest": "sha256:" + "3" * 64},
+                ],
+            }
+        ]
+        res_comp = check_updates.compare_profile_release(default, mock_store_next, payload=comp)
+        require(
+            res_comp["update_available"] is True
+            and res_comp["latest_tag"] == "v99"
+            and res_comp["latest_asset"] == "nano-store-shortcut_v99.elf",
+            f"companion update detection failed: {res_comp}",
         )
 
         # Independent sequential versioning (v1, v2, v3, ... ignoring upstream semver tags)

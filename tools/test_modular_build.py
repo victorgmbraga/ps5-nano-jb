@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as temporary:
     output = os.path.join(temporary, "page")
     os.makedirs(os.path.join(output, "payloads", "lua"))
     open(os.path.join(output, "payloads", "lua", "relapse.lua"), "wb").close()
-    elfldr = os.path.join(temporary, "kstuff-ng-launcher.elf")
+    elfldr = os.path.join(temporary, "nano-jb-launcher.elf")
     with open(elfldr, "wb") as stream:
         stream.write(b"\x7fELFtest")
 
@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as temporary:
         "--version", "test",
         "--build-time", "test",
         "--elfldr-bin", elfldr,
-        "--elfldr-name", "kstuff-ng-launcher.elf",
+        "--elfldr-name", "nano-jb-launcher.elf",
     ], cwd=ROOT, check=True)
 
     def present(relative):
@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as temporary:
     require(present("src/wobkot_bootstrap.js"), "Wobkot bootstrap glue was not staged")
     require(present("src/wobkot_adapter.js"), "Wobkot adapter was not staged")
     require(present("src/utils/int64.js"), "int64 helper was not staged")
-    require(present("shared/kstuff-ng-launcher.elf"), "launcher ELF was not staged")
+    require(present("shared/nano-jb-launcher.elf"), "launcher ELF was not staged")
     require(
         any(f.startswith("kexp") and f.endswith(".bin") for f in os.listdir(os.path.join(output, "shared"))),
         "kexp binary was not staged",
@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory() as temporary:
         html.find("vendor/wobkot/src/userland.js"),
         html.find("src/wobkot_adapter.js"),
         html.find("KEXP_BIN:"),
-        html.find('ELFLDR_ELF: "shared/kstuff-ng-launcher.elf"'),
+        html.find('ELFLDR_ELF: "shared/nano-jb-launcher.elf"'),
         html.find("src/utils/int64.js"),
         html.find('src="./app.js"'),
     ]
@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory() as temporary:
         "--version", "test",
         "--build-time", "test",
         "--elfldr-bin", os.path.join(temporary, "does-not-exist.elf"),
-        "--elfldr-name", "kstuff-ng-launcher.elf",
+        "--elfldr-name", "nano-jb-launcher.elf",
     ], cwd=ROOT, capture_output=True, text=True)
     require(missing.returncode != 0, "missing --elfldr-bin must fail instead of staging stock elfldr")
 

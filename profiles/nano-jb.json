@@ -1,16 +1,25 @@
 {
-  "id": "kstuff-shadowmount-nanodns",
-  "variant_of": "kstuff-ng",
+  "id": "nano-jb",
   "app_name": "Nano JB",
   "title_id": "WKKS00001",
   "port": 18182,
   "thread_name": "wkks.elf",
-  "elf_prefix": "nano-jb-kstuff-shadowmount-nanodns",
+  "elf_prefix": "nano-jb",
   "icon": "assets/kstuff-ng-icon.svg",
   "display_location": 138,
   "sort_priority": 50,
   "hide_after_launch": true,
   "configure_local_dns": true,
+  "companion_installer": {
+    "name": "Nano Store",
+    "profile_id": "nano-store",
+    "title_id": "WKMG00001",
+    "thread_name": "wkmn.elf",
+    "repo": "victorgmbraga/ps5-nano-store",
+    "tag": "v2",
+    "asset": "nano-store-shortcut_v2.elf",
+    "sha256": "f5d56bef158797c778eb1e5ab67963650af4a27f8fb621579a63b1bcd6277121"
+  },
   "payloads": [
     {
       "name": "kstuff-ng",

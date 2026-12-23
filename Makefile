@@ -18,7 +18,7 @@ SRCS := src/main.c src/http_server.c src/http_policy.c src/webkit_cleaner.c src/
 ELF := installer.elf
 
 # Active build profile (profiles/<name>.json or path to a JSON profile).
-PROFILE ?= kstuff-ng
+PROFILE ?= nano-jb
 export PROFILE
 PROFILE_HEADER := include/wkali_profile.h
 PROFILE_MK := build/profile.mk
@@ -66,6 +66,17 @@ ifeq ($(PROFILE_CONFIGURE_LOCAL_DNS),1)
 SRCS += src/local_dns.c
 LIBS += -lSceNet -lSceRegMgr
 endif
+COMPANION_BUILD := build/companion
+COMPANION_H := $(COMPANION_BUILD)/companion_asset.h
+EXTRA_ELF_DEPS :=
+ifeq ($(PROFILE_HAS_COMPANION),1)
+SRCS += src/companion_install.c \
+        third_party/ps5-elfldr/elfldr.c \
+        third_party/ps5-elfldr/pt.c \
+        third_party/ps5-elfldr/notify.c
+CFLAGS += -I$(COMPANION_BUILD) -Ithird_party/ps5-elfldr
+EXTRA_ELF_DEPS += $(COMPANION_H)
+endif
 
 all: $(ELF)
 
@@ -89,6 +100,7 @@ test:
 	$(PYTHON) tools/test_shellui_hide.py
 	$(PYTHON) tools/test_home_placement.py
 	$(PYTHON) tools/test_local_dns.py
+	$(PYTHON) tools/test_companion_install.py
 	$(PYTHON) tools/test_manifest.py
 	node tools/test_installer.js
 	node tools/test_selection_flow.js
@@ -112,6 +124,18 @@ $(PAYLOAD_DEPS_STAMP): $(PROFILE_FILE) tools/download_deps.sh
 $(PAYLOAD_BINS): $(PAYLOAD_DEPS_STAMP)
 	@test -s $@ || ./tools/download_deps.sh
 	@test -s $@
+
+ifeq ($(PROFILE_HAS_COMPANION),1)
+$(COMPANION_BIN): $(PAYLOAD_DEPS_STAMP)
+	@test -s $@ || ./tools/download_deps.sh
+	@test -s $@
+
+$(COMPANION_H): $(COMPANION_BIN) tools/gen_companion_asset.py
+	$(PYTHON) tools/gen_companion_asset.py \
+	    --input $(COMPANION_BIN) \
+	    --out-dir $(COMPANION_BUILD) \
+	    --incbin-path $(COMPANION_BUILD)/companion.bin
+endif
 
 $(PAYLOAD_LAUNCHER): $(PAYLOAD_BINS) $(PROFILE_HEADER) $(INSTALLER_COMMON)/inflate.c $(INSTALLER_COMMON)/inflate.h launcher/bootstrap.c launcher/runner.c launcher/runner_plan.c include/runner_plan.h launcher/shellcore_guard.c include/shellcore_guard.h launcher/shellui_hide.c launcher/shellui_hide_hooks.c launcher/shellui_hide_boot.S launcher/shellui_hide.ld include/shellui_hide.h include/shellui_hide_shared.h src/browser_close.c include/browser_close.h src/local_dns.c include/local_dns.h tools/build_launcher.sh $(wildcard third_party/ps5-elfldr/*.c third_party/ps5-elfldr/*.h)
 	./tools/build_launcher.sh
@@ -145,7 +169,7 @@ $(SQLITE_OBJ): $(SQLITE_C) $(SQLITE_H)
 	    -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION=1 -DSQLITE_ENABLE_JSON1=1 \
 	    -c $(SQLITE_C) -o $@
 
-$(ELF): registry icons $(EXTRA_ELF_OBJS) $(SRCS) $(wildcard include/*.h) $(wildcard src/*.h) $(INSTALLER_COMMON_HEADERS)
+$(ELF): registry icons $(EXTRA_ELF_DEPS) $(EXTRA_ELF_OBJS) $(SRCS) $(wildcard include/*.h) $(wildcard src/*.h) $(INSTALLER_COMMON_HEADERS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(SRCS) include/file_registry.c $(EXTRA_ELF_OBJS) $(LIBS)
 	$(STRIP) $@
 
@@ -153,7 +177,7 @@ dev: page
 	$(PYTHON) -m http.server 8123 --bind 127.0.0.1 --directory build/autoloader
 
 clean:
-	rm -rf $(STAGE) build/autoloader build/launcher
+	rm -rf $(STAGE) build/autoloader build/launcher $(COMPANION_BUILD)
 	rm -f $(ELF) $(REGISTRY) $(SQLITE_OBJ) include/wkali_version.h $(PROFILE_HEADER) $(PROFILE_MK) \
 	      assets/param.json $(ICONS) frontend/installer-page/logo.svg $(PAYLOAD_LAUNCHER)
 

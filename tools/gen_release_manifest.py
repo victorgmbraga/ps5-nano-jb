@@ -52,8 +52,14 @@ def payload_summary(profile):
         tag = item.get("tag") or "local"
         parts.append(f"{item['name']} {tag}")
     summary = " + ".join(parts)
+    notes = []
     if profile.get("configure_local_dns"):
-        summary += " (auto DNS 127.0.0.1)"
+        notes.append("auto DNS 127.0.0.1")
+    comp = profile.get("companion_installer")
+    if comp:
+        notes.append(f"installs {comp['name']}")
+    if notes:
+        summary += f" ({', '.join(notes)})"
     return summary
 
 

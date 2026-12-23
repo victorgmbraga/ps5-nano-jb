@@ -234,7 +234,10 @@ def download_release(repo, tag, dest, pinned_sha, asset_name, archive_member="",
 
 
 profile = load_profile()
-for item in profile["payloads"]:
+items = list(profile["payloads"])
+if profile.get("companion_installer"):
+    items.append(profile["companion_installer"])
+for item in items:
     if item["source"] == "local":
         verify_local(item["dest"], item["sha256"])
     else:

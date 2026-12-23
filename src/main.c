@@ -24,6 +24,9 @@
 
 #include "wkali.h"
 #include "browser_close.h"
+#if WKAL_HAS_COMPANION_INSTALLER
+#include "companion_install.h"
+#endif
 #include "http_server.h"
 #include "ps5_launcher.h"
 #include "simulate_corrupt.h"
@@ -203,8 +206,23 @@ int main(void) {
     }
 
     int completed = atomic_load(&install_completed);
+    int run_companion = 0;
+#if WKAL_HAS_COMPANION_INSTALLER
     if (completed) {
-        installer_notify(WKAL_APP_NAME " v%s cached successfully!", WKAL_FULL_VERSION);
+        run_companion = wkal_companion_should_install("/user/app",
+                                                      WKAL_COMPANION_TITLE_ID,
+                                                      WKAL_COMPANION_PROFILE_ID,
+                                                      WKAL_COMPANION_REPO,
+                                                      WKAL_COMPANION_TAG);
+    }
+#endif
+    if (completed) {
+        if (run_companion) {
+            installer_notify(WKAL_APP_NAME " v%s cached! Installing " WKAL_COMPANION_NAME "...",
+                             WKAL_FULL_VERSION);
+        } else {
+            installer_notify(WKAL_APP_NAME " v%s cached successfully!", WKAL_FULL_VERSION);
+        }
     } else {
         installer_notify(WKAL_APP_NAME " Installer: failed");
     }
@@ -216,6 +234,17 @@ int main(void) {
 
     if (daemon)
         MHD_stop_daemon(daemon);
+
+#if WKAL_HAS_COMPANION_INSTALLER
+    if (completed && run_companion) {
+        usleep(500000);
+        int comp_rc = wkal_companion_install_if_needed();
+        if (comp_rc == WKAL_COMPANION_FAILED) {
+            installer_notify(WKAL_APP_NAME " v%s cached (" WKAL_COMPANION_NAME " install failed)",
+                             WKAL_FULL_VERSION);
+        }
+    }
+#endif
 
     return completed ? 0 : 1;
 }

@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Build the static PS5 User's Guide site (dns-host/site/) with a lightweight
 # 5-second cancelable countdown at /index.html that redirects to /run/index.html
-# for a clean WebKit execution context (default: kstuff-shadowmount-nanodns).
+# for a clean WebKit execution context (unified Nano JB + automatic Nano Store).
 #
 # Usage:
-#   ./dns-host/build_site.sh                                # latest release, full combo
-#   ./dns-host/build_site.sh --tag v4                       # specific release tag
-#   ./dns-host/build_site.sh --variant kstuff-ng --tag v4   # alternate variant
-#   ./dns-host/build_site.sh --elf-dir /dir                 # local pre-built ELF
+#   ./dns-host/build_site.sh                # latest release (nano-jb)
+#   ./dns-host/build_site.sh --tag v8       # specific release tag
+#   ./dns-host/build_site.sh --elf-dir /dir # local pre-built ELF
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,12 +18,12 @@ REPO="${GITHUB_REPOSITORY:-victorgmbraga/ps5-nano-jb}"
 
 TAG=""
 ELF_DIR=""
-VARIANT="kstuff-shadowmount-nanodns"
+PROFILE_NAME="nano-jb"
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --tag) TAG="$2"; shift 2 ;;
         --elf-dir) ELF_DIR="$2"; shift 2 ;;
-        --variant) VARIANT="$2"; shift 2 ;;
+        --profile) PROFILE_NAME="$2"; shift 2 ;;
         *) echo "Unknown argument: $1" >&2; exit 1 ;;
     esac
 done
@@ -36,32 +35,34 @@ fi
 WORK="$(mktemp -d "$ROOT/build/dns-work.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
+ELF_PREFIX="$(PROFILE="$PROFILE_NAME" python3 "$ROOT/tools/profile_config.py" --get elf_prefix)"
+
 if [ -z "$ELF_DIR" ]; then
     ELF_DIR="$WORK/release-elfs"
     mkdir -p "$ELF_DIR"
     if [ -z "$TAG" ]; then
         TAG="$(gh release view --repo "$REPO" --json tagName --jq .tagName)"
     fi
-    echo "Downloading PS5 Nano JB ${VARIANT} (${TAG}) from ${REPO}..."
+    echo "Downloading PS5 Nano JB (${PROFILE_NAME} ${TAG}) from ${REPO}..."
     gh release download "$TAG" --repo "$REPO" --dir "$ELF_DIR" \
-        -p "nano-jb-${VARIANT}_*.elf"
+        -p "${ELF_PREFIX}_v*.elf"
 fi
 
-elf_file="$(ls "$ELF_DIR/nano-jb-${VARIANT}_v"*.elf 2>/dev/null | head -n 1 || true)"
+elf_file="$(ls "$ELF_DIR/${ELF_PREFIX}_v"*.elf 2>/dev/null | head -n 1 || true)"
 if [ -z "$elf_file" ] || [ ! -s "$elf_file" ]; then
-    echo "Error: missing installer ELF for variant '$VARIANT' in $ELF_DIR" >&2
+    echo "Error: missing installer ELF matching '${ELF_PREFIX}_v*.elf' in $ELF_DIR" >&2
     exit 1
 fi
 
 if [ -z "$TAG" ]; then
-    TAG="v$(basename "$elf_file" | sed -E "s/^nano-jb-${VARIANT}_v(.+)\.elf$/\1/")"
+    TAG="v$(basename "$elf_file" | sed -E "s/^${ELF_PREFIX}_v(.+)\.elf$/\1/")"
 fi
 VERSION="${TAG#v}"
 
 elf_rel="${elf_file#"$ROOT/"}"
 if [ "$elf_rel" = "$elf_file" ]; then
-    cp "$elf_file" "$WORK/nano-jb-${VARIANT}.elf"
-    elf_rel="${WORK#"$ROOT/"}/nano-jb-${VARIANT}.elf"
+    cp "$elf_file" "$WORK/${ELF_PREFIX}.elf"
+    elf_rel="${WORK#"$ROOT/"}/${ELF_PREFIX}.elf"
 fi
 
 USER_ARGS=()
@@ -72,7 +73,7 @@ fi
 rm -rf "$SITE_DIR"
 mkdir -p "$RUN_DIR"
 
-profile_id="dns-${VARIANT}"
+profile_id="dns-${PROFILE_NAME}"
 tmp_prof="$WORK/${profile_id}.json"
 cat > "$tmp_prof" <<EOF
 {
@@ -81,11 +82,11 @@ cat > "$tmp_prof" <<EOF
   "title_id": "WKKS00001",
   "port": 18182,
   "thread_name": "wkks.elf",
-  "elf_prefix": "dns-${VARIANT}",
+  "elf_prefix": "dns-${PROFILE_NAME}",
   "icon": "assets/kstuff-ng-icon.svg",
   "hide_after_launch": false,
   "payload": {
-    "name": "Nano JB ${VARIANT}",
+    "name": "Nano JB",
     "process_name": "wkks.elf",
     "path": "${elf_rel}",
     "deduplicate": false,
@@ -95,7 +96,7 @@ cat > "$tmp_prof" <<EOF
 EOF
 
 prof_rel="${tmp_prof#"$ROOT/"}"
-echo "=== Staging DNS installer page for ${VARIANT} (${TAG}) ==="
+echo "=== Staging DNS installer page for ${PROFILE_NAME} (${TAG}) ==="
 docker run --rm "${USER_ARGS[@]}" \
     -e "PROFILE=${prof_rel}" \
     -e "BUILD_VERSION=${VERSION}" \
@@ -115,17 +116,21 @@ docker run --rm "${USER_ARGS[@]}" \
 rm -f "$ROOT/include/wkali_profile.h"
 
 # Render lightweight 5-second cancelable countdown page at site/index.html
-python3 - "$ROOT" "$DNS_DIR/countdown.html" "$SITE_DIR/index.html" "$VARIANT" "$TAG" <<'PY'
+python3 - "$ROOT" "$DNS_DIR/countdown.html" "$SITE_DIR/index.html" "$PROFILE_NAME" "$TAG" <<'PY'
 import json, os, sys
 
-root, tmpl_path, out_path, variant, tag = sys.argv[1:6]
-prof_path = os.path.join(root, "profiles", f"{variant}.json")
+root, tmpl_path, out_path, profile_name, tag = sys.argv[1:6]
+prof_path = os.path.join(root, "profiles", f"{profile_name}.json")
 if os.path.isfile(prof_path):
     prof = json.load(open(prof_path, encoding="utf-8"))
     items = prof.get("payloads") or ([prof["payload"]] if "payload" in prof else [])
-    summary = " + ".join(item["name"] for item in items)
+    names = [item["name"] for item in items]
+    comp = prof.get("companion_installer")
+    if comp and comp.get("name"):
+        names.append(comp["name"])
+    summary = " + ".join(names)
 else:
-    summary = variant
+    summary = profile_name
 
 html = open(tmpl_path, encoding="utf-8").read()
 html = html.replace("[[VARIANT_SUMMARY]]", summary).replace("[[VERSION]]", tag)
@@ -134,5 +139,5 @@ with open(out_path, "w", encoding="utf-8") as f:
 print(f"Rendered lightweight countdown {out_path} ({len(html)} bytes)")
 PY
 
-echo "Built PS5 Nano JB DNS site (${VARIANT} ${TAG}) into $SITE_DIR:"
+echo "Built PS5 Nano JB DNS site (${PROFILE_NAME} ${TAG}) into $SITE_DIR:"
 du -sh "$SITE_DIR" "$RUN_DIR"
