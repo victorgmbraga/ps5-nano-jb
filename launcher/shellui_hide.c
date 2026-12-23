@@ -854,6 +854,43 @@ int wkal_sh_find_aot_method_table(const uint64_t *words, size_t word_count,
   return 0;
 }
 
+#define SH_MAX_SYSCTL_CAP (32u * 1024u * 1024u)
+
+size_t wkal_sh_next_sysctl_cap(size_t current_cap, size_t probe_size) {
+  size_t base = (current_cap == 0) ? probe_size : current_cap;
+  if (base == 0 || base > SH_MAX_SYSCTL_CAP) {
+    return 0;
+  }
+  if (current_cap >= SH_MAX_SYSCTL_CAP) {
+    return 0;
+  }
+  size_t bump = (base / 2u) + 65536u;
+  if (bump > SH_MAX_SYSCTL_CAP - base) {
+    return SH_MAX_SYSCTL_CAP;
+  }
+  return base + bump;
+}
+
+int32_t wkal_sh_select_shellui_pid(const struct wkal_sh_pid_cand *cands,
+                                   size_t count) {
+  if (!cands || count == 0) {
+    return -1;
+  }
+  if (count == 1u) {
+    return cands[0].pid > 0 ? cands[0].pid : -1;
+  }
+  int32_t best = -1;
+  for (size_t i = 0; i < count; i++) {
+    if (cands[i].pid <= 0 || !cands[i].has_home_modules) {
+      continue;
+    }
+    if (best < 0 || cands[i].pid < best) {
+      best = cands[i].pid;
+    }
+  }
+  return best;
+}
+
 #ifndef WKAL_SHELLUI_HIDE_HOST_TEST
 
 #include <errno.h>
@@ -1013,7 +1050,9 @@ static int sh_pt_attach(pid_t pid) {
     return -1;
   }
   if (sh_wait_stop(pid, &st, 500) != 0) {
+    int saved_errno = errno;
     (void)sh_ptrace(PT_DETACH, pid, (caddr_t)1, 0);
+    errno = saved_errno;
     return -1;
   }
   return 0;
@@ -1080,41 +1119,96 @@ static long sh_remote_syscall(pid_t pid, intptr_t sysc_insn, int sysno,
   return (long)cur.r_rax;
 }
 
+static uint8_t *sh_sysctl_alloc(const int *mib, u_int miblen, size_t *out_sz) {
+  *out_sz = 0;
+  size_t cap = 0;
+  for (int attempt = 0; attempt < 8; attempt++) {
+    if (cap == 0) {
+      size_t probe = 0;
+      if (sysctl(mib, miblen, NULL, &probe, NULL, 0) != 0 || probe == 0) {
+        if (errno == EINTR) {
+          continue;
+        }
+        return NULL;
+      }
+      cap = wkal_sh_next_sysctl_cap(0, probe);
+      if (cap == 0) {
+        return NULL;
+      }
+    }
+
+    uint8_t *buf = malloc(cap);
+    if (!buf) {
+      return NULL;
+    }
+    size_t got = cap;
+    if (sysctl(mib, miblen, buf, &got, NULL, 0) == 0 && got > 0) {
+      *out_sz = got;
+      return buf;
+    }
+    int err = errno;
+    free(buf);
+    if (err == ENOMEM) {
+      cap = wkal_sh_next_sysctl_cap(cap, 0);
+      if (cap == 0) {
+        return NULL;
+      }
+      continue;
+    }
+    if (err == EINTR) {
+      continue;
+    }
+    return NULL;
+  }
+  return NULL;
+}
+
 static pid_t sh_find_shellui_pid(void) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
   size_t sz = 0;
-  if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0) {
-    return -1;
-  }
-  uint8_t *buf = malloc(sz);
+  uint8_t *buf = sh_sysctl_alloc(mib, 4, &sz);
   if (!buf) {
     return -1;
   }
-  if (sysctl(mib, 4, buf, &sz, NULL, 0) != 0) {
-    free(buf);
-    return -1;
-  }
 
-  pid_t found = -1;
+  struct wkal_sh_pid_cand cands[16];
+  size_t cand_count = 0;
+  pid_t self = getpid();
   for (size_t off = 0; off + sizeof(struct kinfo_proc) <= sz;) {
     struct kinfo_proc *p = (struct kinfo_proc *)(buf + off);
     if (p->ki_structsize <= 0 ||
         (size_t)p->ki_structsize < sizeof(*p) ||
         off + (size_t)p->ki_structsize > sz) {
-      found = -1;
+      cand_count = 0;
       break;
     }
-    if (strcmp(p->ki_comm, "SceShellUI") == 0) {
-      if (found != -1) {
-        found = -1;
-        break;
-      }
-      found = p->ki_pid;
+    if (strcmp(p->ki_comm, "SceShellUI") == 0 && p->ki_pid != self &&
+        cand_count < (sizeof(cands) / sizeof(cands[0]))) {
+      cands[cand_count].pid = (int32_t)p->ki_pid;
+      cands[cand_count].has_home_modules = 0;
+      cand_count++;
     }
     off += (size_t)p->ki_structsize;
   }
   free(buf);
-  return found;
+
+  if (cand_count > 1u) {
+    for (size_t i = 0; i < cand_count; i++) {
+      uint32_t h_db = 0, h_rn = 0;
+      if (kernel_dynlib_handle((pid_t)cands[i].pid,
+                               "Sce.Vsh.Accessor.Db.dll.sprx", &h_db) == 0 &&
+          kernel_dynlib_handle((pid_t)cands[i].pid,
+                               "ReactNative.Vsh.Common.dll.sprx", &h_rn) == 0) {
+        cands[i].has_home_modules = 1;
+      }
+    }
+  }
+  pid_t picked = (pid_t)wkal_sh_select_shellui_pid(cands, cand_count);
+  if (cand_count > 1u && picked > 0) {
+    klog_printf("shellui-hide: multiple SceShellUI instances (%zu); selected pid %d\n",
+                cand_count, (int)picked);
+  }
+  return picked;
 }
 
 static int sh_find_module_ranges(pid_t pid, uintptr_t base,
@@ -1123,12 +1217,8 @@ static int sh_find_module_ranges(pid_t pid, uintptr_t base,
 
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, pid};
   size_t sz = 0;
-  if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0) {
-    return -1;
-  }
-  uint8_t *vbuf = malloc(sz);
-  if (!vbuf || sysctl(mib, 4, vbuf, &sz, NULL, 0) != 0) {
-    free(vbuf);
+  uint8_t *vbuf = sh_sysctl_alloc(mib, 4, &sz);
+  if (!vbuf) {
     return -1;
   }
 
@@ -1169,94 +1259,125 @@ static int sh_find_module_ranges(pid_t pid, uintptr_t base,
   return (out->exec_start && out->ro_count > 0) ? 0 : -1;
 }
 
-static uintptr_t sh_resolve_aot_method(pid_t pid, const char *modname,
-                                       const struct wkal_sh_cli_method_spec *spec,
-                                       const char *sql_alias,
-                                       const char *sql_col) {
+struct sh_aot_module {
+  const char *name;
+  struct sh_module_ranges mr;
+  uint64_t words[32];
+  uint8_t *ro_buf[SH_MAX_RO_SEGS];
+  size_t ro_len[SH_MAX_RO_SEGS];
+};
+
+static void sh_aot_module_close(struct sh_aot_module *mod) {
+  if (!mod) {
+    return;
+  }
+  for (int i = 0; i < SH_MAX_RO_SEGS; i++) {
+    free(mod->ro_buf[i]);
+    mod->ro_buf[i] = NULL;
+    mod->ro_len[i] = 0;
+  }
+}
+
+static int sh_aot_module_open(pid_t pid, const char *modname,
+                              struct sh_aot_module *mod) {
+  memset(mod, 0, sizeof(*mod));
+  mod->name = modname;
+
   uint32_t h = 0;
   if (kernel_dynlib_handle(pid, modname, &h) != 0) {
-    return 0;
+    return -1;
   }
   uintptr_t base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, h);
   intptr_t aot_info = kernel_dynlib_dlsym(pid, h, "mono_aot_file_info");
   if (!base || !aot_info) {
-    return 0;
+    return -1;
+  }
+  if (sh_find_module_ranges(pid, base, &mod->mr) != 0) {
+    return -1;
+  }
+  if (kernel_proc_copyout(pid, aot_info, mod->words, sizeof(mod->words)) != 0) {
+    return -1;
   }
 
-  struct sh_module_ranges mr;
-  if (sh_find_module_ranges(pid, base, &mr) != 0) {
-    return 0;
+  int copied = 0;
+  for (int i = 0; i < mod->mr.ro_count; i++) {
+    size_t rlen = (size_t)(mod->mr.ro[i].end - mod->mr.ro[i].start);
+    uint8_t *rbuf = malloc(rlen);
+    if (!rbuf) {
+      continue;
+    }
+    if (kernel_proc_copyout(pid, (intptr_t)mod->mr.ro[i].start, rbuf, rlen) == 0) {
+      mod->ro_buf[i] = rbuf;
+      mod->ro_len[i] = rlen;
+      copied++;
+    } else {
+      free(rbuf);
+    }
   }
+  if (copied == 0) {
+    sh_aot_module_close(mod);
+    return -1;
+  }
+  return 0;
+}
 
-  uint64_t words[32];
-  memset(words, 0, sizeof(words));
-  if (kernel_proc_copyout(pid, aot_info, words, sizeof(words)) != 0) {
+static uintptr_t sh_aot_module_resolve(const struct sh_aot_module *mod,
+                                       const struct wkal_sh_cli_method_spec *spec,
+                                       const char *sql_alias,
+                                       const char *sql_col) {
+  if (!mod || !spec) {
     return 0;
   }
 
   struct wkal_sh_cli_method_info minfo;
   memset(&minfo, 0, sizeof(minfo));
   int cli_seg = -1;
-  uint8_t *cli_buf = NULL;
-  size_t cli_len = 0;
 
-  for (int i = 0; i < mr.ro_count; i++) {
-    size_t rlen = (size_t)(mr.ro[i].end - mr.ro[i].start);
-    uint8_t *rbuf = malloc(rlen);
-    if (!rbuf) {
+  for (int i = 0; i < mod->mr.ro_count; i++) {
+    if (!mod->ro_buf[i]) {
       continue;
     }
-    if (kernel_proc_copyout(pid, (intptr_t)mr.ro[i].start, rbuf, rlen) == 0 &&
-        wkal_sh_find_cli_method(rbuf, rlen, spec, &minfo) == 0) {
+    if (wkal_sh_find_cli_method(mod->ro_buf[i], mod->ro_len[i], spec, &minfo) == 0) {
       cli_seg = i;
-      cli_buf = rbuf;
-      cli_len = rlen;
       break;
     }
-    free(rbuf);
   }
-  if (cli_seg < 0 || !cli_buf) {
+  if (cli_seg < 0) {
     return 0;
   }
 
   if (sql_alias && sql_col &&
-      !wkal_sh_verify_cli_us_sql_alias(cli_buf, cli_len, sql_alias, sql_col)) {
+      !wkal_sh_verify_cli_us_sql_alias(mod->ro_buf[cli_seg], mod->ro_len[cli_seg],
+                                       sql_alias, sql_col)) {
     klog_printf("shellui-hide: SQL alias '%s.%s' not confirmed in %s #US; skipping hook\n",
-                sql_alias, sql_col, modname);
-    free(cli_buf);
+                sql_alias, sql_col, mod->name);
     return 0;
   }
 
   uintptr_t maddrs = 0;
   uintptr_t fn = 0;
-  if (wkal_sh_find_aot_method_table(words, sizeof(words) / sizeof(words[0]),
-                                    mr.ro[cli_seg].start, cli_buf, cli_len,
-                                    mr.exec_start, mr.exec_end,
+  if (wkal_sh_find_aot_method_table(mod->words,
+                                    sizeof(mod->words) / sizeof(mod->words[0]),
+                                    mod->mr.ro[cli_seg].start,
+                                    mod->ro_buf[cli_seg], mod->ro_len[cli_seg],
+                                    mod->mr.exec_start, mod->mr.exec_end,
                                     minfo.method_count, minfo.method_index,
                                     &maddrs, &fn) == 0) {
-    free(cli_buf);
     return fn;
   }
-  free(cli_buf);
 
   /* If method_addresses lives in a sibling RO segment, check those too. */
-  for (int i = 0; i < mr.ro_count; i++) {
-    if (i == cli_seg) {
+  for (int i = 0; i < mod->mr.ro_count; i++) {
+    if (i == cli_seg || !mod->ro_buf[i]) {
       continue;
     }
-    size_t rlen = (size_t)(mr.ro[i].end - mr.ro[i].start);
-    uint8_t *rbuf = malloc(rlen);
-    if (!rbuf) {
-      continue;
-    }
-    int ok = (kernel_proc_copyout(pid, (intptr_t)mr.ro[i].start, rbuf, rlen) == 0 &&
-              wkal_sh_find_aot_method_table(words, sizeof(words) / sizeof(words[0]),
-                                            mr.ro[i].start, rbuf, rlen,
-                                            mr.exec_start, mr.exec_end,
-                                            minfo.method_count, minfo.method_index,
-                                            &maddrs, &fn) == 0);
-    free(rbuf);
-    if (ok) {
+    if (wkal_sh_find_aot_method_table(mod->words,
+                                      sizeof(mod->words) / sizeof(mod->words[0]),
+                                      mod->mr.ro[i].start,
+                                      mod->ro_buf[i], mod->ro_len[i],
+                                      mod->mr.exec_start, mod->mr.exec_end,
+                                      minfo.method_count, minfo.method_index,
+                                      &maddrs, &fn) == 0) {
       return fn;
     }
   }
@@ -1545,27 +1666,37 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
   uint32_t h_pui = 0;
   int has_rn_pui = (kernel_dynlib_handle(pid, "ReactNative.PUI.dll.sprx", &h_pui) == 0);
 
-  uintptr_t fn_app = sh_resolve_aot_method(
-      pid, "Sce.Vsh.Accessor.Db.dll.sprx", &spec_app, "icon", "titleId");
-  uintptr_t fn_con = sh_resolve_aot_method(
-      pid, "Sce.Vsh.Accessor.Db.dll.sprx", &spec_con, "cicon", "primaryTitleId");
-  uintptr_t fn_mix = sh_resolve_aot_method(
-      pid, "Sce.Vsh.Accessor.Db.dll.sprx", &spec_mix, "grp", "itemId");
-  uintptr_t fn_asi_set = sh_resolve_aot_method(
-      pid, "ReactNative.PUI.dll.sprx", &spec_asi_set, NULL, NULL);
-  uintptr_t fn_asi_rem = sh_resolve_aot_method(
-      pid, "ReactNative.PUI.dll.sprx", &spec_asi_rem, NULL, NULL);
-  uintptr_t fn_asi_get = sh_resolve_aot_method(
-      pid, "ReactNative.PUI.dll.sprx", &spec_asi_get, NULL, NULL);
-  uintptr_t fn_reload = sh_resolve_aot_method(
-      pid, "ReactNative.Vsh.Common.dll.sprx", &spec_reload, NULL, NULL);
+  uintptr_t fn_app = 0, fn_con = 0, fn_mix = 0;
+  uintptr_t fn_asi_set = 0, fn_asi_rem = 0, fn_asi_get = 0;
+  uintptr_t fn_reload = 0;
+
+  struct sh_aot_module mod;
+  if (sh_aot_module_open(pid, "Sce.Vsh.Accessor.Db.dll.sprx", &mod) == 0) {
+    fn_app = sh_aot_module_resolve(&mod, &spec_app, "icon", "titleId");
+    fn_con = sh_aot_module_resolve(&mod, &spec_con, "cicon", "primaryTitleId");
+    fn_mix = sh_aot_module_resolve(&mod, &spec_mix, "grp", "itemId");
+    sh_aot_module_close(&mod);
+  }
+  if (has_rn_pui &&
+      sh_aot_module_open(pid, "ReactNative.PUI.dll.sprx", &mod) == 0) {
+    fn_asi_set = sh_aot_module_resolve(&mod, &spec_asi_set, NULL, NULL);
+    fn_asi_rem = sh_aot_module_resolve(&mod, &spec_asi_rem, NULL, NULL);
+    fn_asi_get = sh_aot_module_resolve(&mod, &spec_asi_get, NULL, NULL);
+    sh_aot_module_close(&mod);
+  }
+  if (sh_aot_module_open(pid, "ReactNative.Vsh.Common.dll.sprx", &mod) == 0) {
+    fn_reload = sh_aot_module_resolve(&mod, &spec_reload, NULL, NULL);
+    sh_aot_module_close(&mod);
+  }
 
   if (!fn_app || !fn_reload) {
-    klog_puts("shellui-hide: required Mono AOT methods unavailable; skipping");
+    klog_printf("shellui-hide: required Mono AOT methods unavailable (app=%d reload=%d); skipping\n",
+                fn_app != 0, fn_reload != 0);
     return WKAL_SH_SKIPPED;
   }
   if (has_rn_pui && (!fn_asi_set || !fn_asi_get)) {
-    klog_puts("shellui-hide: AsyncStorage cache-freeze hooks unavailable; skipping to protect fast-boot cache");
+    klog_printf("shellui-hide: AsyncStorage cache-freeze hooks unavailable (set=%d get=%d); skipping to protect fast-boot cache\n",
+                fn_asi_set != 0, fn_asi_get != 0);
     return WKAL_SH_SKIPPED;
   }
 
@@ -1657,16 +1788,22 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
   }
 
   enum wkal_shellui_hide_status result = WKAL_SH_ERROR;
+  const char *last_stage = "init";
+  int last_errno = 0;
 
   for (int attempt = 0; attempt < SH_MAX_ATTEMPTS; attempt++) {
     struct reg orig_reg;
     if (sh_attach_at_evf_wait(pid, &evf, 3000, &orig_reg) != 0) {
+      last_stage = "attach_evf";
+      last_errno = errno;
       usleep(SH_RETRY_DELAY_US);
       continue;
     }
 
     int clr = sh_threads_clear(pid, sites);
     if (clr != 0) {
+      last_stage = (clr > 0) ? "threads_busy" : "threads_err";
+      last_errno = errno;
       (void)sh_pt_detach(pid);
       if (clr > 0) {
         usleep(SH_RETRY_DELAY_US);
@@ -1681,6 +1818,8 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
                                  MAP_PRIVATE | MAP_ANONYMOUS,
                                  (uint64_t)-1, 0);
     if (map == -1 || map == 0) {
+      last_stage = "mmap";
+      last_errno = errno;
       (void)sh_pt_detach(pid);
       usleep(SH_RETRY_DELAY_US);
       continue;
@@ -1737,6 +1876,8 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
         sh_pt_copyin(pid, tramp_page, mapping + WKAL_SH_TRAMP_APP_OFF,
                      sizeof(tramp_page)) != 0 ||
         sh_pt_copyin(pid, &sh, mapping + WKAL_SH_SHARED_OFF, sizeof(sh)) != 0) {
+      last_stage = "copyin";
+      last_errno = errno;
       (void)sh_remote_syscall(pid, evf.sysc_insn, SYS_munmap,
                               mapping, 2 * WKAL_SH_PS5_PAGE_SIZE, 0, 0, 0, 0);
       (void)sh_pt_detach(pid);
@@ -1755,6 +1896,8 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
                                    WKAL_SH_PS5_PAGE_SIZE) != (PROT_READ | PROT_EXEC) ||
         kernel_get_vmem_protection(pid, (intptr_t)(mapping + WKAL_SH_SHARED_OFF),
                                    WKAL_SH_PS5_PAGE_SIZE) != (PROT_READ | PROT_WRITE)) {
+      last_stage = "mprotect";
+      last_errno = errno;
       (void)sh_remote_syscall(pid, evf.sysc_insn, SYS_munmap,
                               mapping, 2 * WKAL_SH_PS5_PAGE_SIZE, 0, 0, 0, 0);
       (void)sh_pt_detach(pid);
@@ -1776,6 +1919,8 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
       patched_cnt++;
     }
     if (!write_ok) {
+      last_stage = "write_verify";
+      last_errno = errno;
       for (int i = 0; i < SH_NUM_SITES; i++) {
         if (sites[i].enabled) {
           (void)kernel_proc_copyin(pid, sites[i].orig_bytes,
@@ -1800,6 +1945,11 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
       result = WKAL_SH_APPLIED;
     }
     break;
+  }
+
+  if (result == WKAL_SH_ERROR) {
+    klog_printf("shellui-hide: aborted after retries (stage=%s errno=%d)\n",
+                last_stage, last_errno);
   }
 
   sh_restore_debug_creds(&creds);

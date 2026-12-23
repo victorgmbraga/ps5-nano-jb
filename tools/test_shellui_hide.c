@@ -564,6 +564,34 @@ static void test_cli_blob_sig_us_and_aot_table(void) {
                                        &out_maddrs, &out_fn) == -1);
 }
 
+static void test_sysctl_cap_and_pid_selection(void) {
+  /* Initial padded sizing and ENOMEM growth with hard cap */
+  size_t cap1 = wkal_sh_next_sysctl_cap(0, 100000);
+  assert(cap1 == 100000 + 50000 + 65536);
+  size_t cap2 = wkal_sh_next_sysctl_cap(cap1, 0);
+  assert(cap2 > cap1);
+  assert(wkal_sh_next_sysctl_cap(0, 0) == 0);
+  assert(wkal_sh_next_sysctl_cap(32u * 1024u * 1024u, 0) == 0);
+  assert(wkal_sh_next_sysctl_cap(28u * 1024u * 1024u, 0) == 32u * 1024u * 1024u);
+
+  /* Single SceShellUI instance */
+  struct wkal_sh_pid_cand single[1] = {{60, 0}};
+  assert(wkal_sh_select_shellui_pid(single, 1) == 60);
+  assert(wkal_sh_select_shellui_pid(NULL, 0) == -1);
+
+  /* Transient secondary SceShellUI (pid 87) alongside primary (pid 60) */
+  struct wkal_sh_pid_cand multi[2] = {{87, 0}, {60, 1}};
+  assert(wkal_sh_select_shellui_pid(multi, 2) == 60);
+
+  /* Tie-break by lowest PID if multiple have HomeUI modules */
+  struct wkal_sh_pid_cand both[2] = {{87, 1}, {60, 1}};
+  assert(wkal_sh_select_shellui_pid(both, 2) == 60);
+
+  /* Multiple instances with neither having HomeUI modules -> reject */
+  struct wkal_sh_pid_cand none[2] = {{87, 0}, {60, 0}};
+  assert(wkal_sh_select_shellui_pid(none, 2) == -1);
+}
+
 int main(void) {
   test_title_id_validation();
   test_where_rewriter();
@@ -572,6 +600,7 @@ int main(void) {
   test_evf_and_aot_slot();
   test_cli_metadata_parser();
   test_cli_blob_sig_us_and_aot_table();
+  test_sysctl_cap_and_pid_selection();
   puts("shellui_hide host unit tests passed.");
   return 0;
 }

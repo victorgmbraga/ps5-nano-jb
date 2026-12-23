@@ -111,6 +111,21 @@ int wkal_sh_find_aot_method_table(const uint64_t *words, size_t word_count,
                                   uintptr_t *out_maddrs,
                                   uintptr_t *out_target_fn);
 
+/* Compute next padded sysctl buffer size (with upper cap) for KERN_PROC_*. */
+size_t wkal_sh_next_sysctl_cap(size_t current_cap, size_t probe_size);
+
+struct wkal_sh_pid_cand {
+  int32_t pid;
+  int has_home_modules;
+};
+
+/* Select the primary SceShellUI PID among matching candidates.
+ * Returns the unique candidate when only one matches; when multiple instances
+ * exist (e.g. a transient helper alongside the primary SceShellUI), prefers
+ * candidates with HomeUI modules loaded and breaks ties by lowest PID. */
+int32_t wkal_sh_select_shellui_pid(const struct wkal_sh_pid_cand *cands,
+                                   size_t count);
+
 #ifndef WKAL_SHELLUI_HIDE_HOST_TEST
 enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id);
 #endif
