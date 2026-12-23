@@ -453,7 +453,8 @@ int wkal_sh_find_cli_method_index(const uint8_t *ro_buf, size_t ro_len,
 INCASSET(wkal_sh_stub_bin, "shellui_hide_stub.bin");
 
 #define SH_DEBUG_AUTHID   0x4800000000010003ULL
-#define SH_MAX_ATTEMPTS   5
+#define SH_MAX_ATTEMPTS   12
+#define SH_RETRY_DELAY_US 250000
 #define SH_MAX_RO_SCAN_SZ (8u * 1024u * 1024u)
 #define SH_NUM_SITES      6
 
@@ -855,7 +856,15 @@ static int sh_attach_at_evf_wait(pid_t pid, const struct sh_evf_site *site,
   }
   for (;;) {
     if (sh_pt_attach(pid) != 0) {
-      return -1;
+      if (errno == ESRCH || errno == EPERM) {
+        return -1;
+      }
+      int64_t now = sh_now_ms();
+      if (now < 0 || now - start >= timeout_ms) {
+        return -1;
+      }
+      usleep(25000);
+      continue;
     }
     struct reg r;
     int ok = 0;
@@ -1157,7 +1166,7 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
   for (int attempt = 0; attempt < SH_MAX_ATTEMPTS; attempt++) {
     struct reg orig_reg;
     if (sh_attach_at_evf_wait(pid, &evf, 3000, &orig_reg) != 0) {
-      usleep(50000);
+      usleep(SH_RETRY_DELAY_US);
       continue;
     }
 
@@ -1165,7 +1174,7 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
     if (clr != 0) {
       (void)sh_pt_detach(pid);
       if (clr > 0) {
-        usleep(50000);
+        usleep(SH_RETRY_DELAY_US);
         continue;
       }
       break;
@@ -1178,7 +1187,7 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
                                  (uint64_t)-1, 0);
     if (map == -1 || map == 0) {
       (void)sh_pt_detach(pid);
-      usleep(50000);
+      usleep(SH_RETRY_DELAY_US);
       continue;
     }
     uintptr_t mapping = (uintptr_t)map;
@@ -1227,7 +1236,7 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
       (void)sh_remote_syscall(pid, evf.sysc_insn, SYS_munmap,
                               mapping, 2 * WKAL_SH_PS5_PAGE_SIZE, 0, 0, 0, 0);
       (void)sh_pt_detach(pid);
-      usleep(50000);
+      usleep(SH_RETRY_DELAY_US);
       continue;
     }
 
@@ -1245,7 +1254,7 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
       (void)sh_remote_syscall(pid, evf.sysc_insn, SYS_munmap,
                               mapping, 2 * WKAL_SH_PS5_PAGE_SIZE, 0, 0, 0, 0);
       (void)sh_pt_detach(pid);
-      usleep(50000);
+      usleep(SH_RETRY_DELAY_US);
       continue;
     }
 

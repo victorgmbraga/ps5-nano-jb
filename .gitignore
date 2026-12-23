@@ -17,6 +17,9 @@ frontend/dist/
 # Build inputs and packaging outputs
 build/
 dist/
+dns-host/Corefile
+dns-host/certs/
+dns-host/site/
 
 # OS / Python / logs / local references
 .DS_Store

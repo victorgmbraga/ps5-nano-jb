@@ -41,7 +41,20 @@ All three variants share the exact same PS5 identity (`WKKS00001`, AppCache port
 
 ## Setup Instructions
 
-You need an existing jailbreak to send the installer ELF to your PS5:
+### Option A: Direct Install via Public DNS *(No PC or Existing Jailbreak Required)*
+
+Installs the full combo (**kstuff-ng + ShadowMountPlus + nanoDNS**) directly from your PS5's User's Guide on firmwares **3.00–13.60**:
+
+1. On your PS5, go to **Settings → Network → Settings → Set Up Internet Connection → Advanced Settings → DNS Settings → Manual**:
+   - **Primary DNS:** `147.224.218.57`
+   - **Secondary DNS:** `0.0.0.0`
+2. Open **Settings → User's Guide, Health and Safety, and Other Information → User's Guide**.
+3. The installer runs automatically, caches the offline shortcut, closes the browser, and shows a completion notification.
+4. **Reboot once** (and restore **Automatic DNS** if desired — the shortcut works 100% offline from the **1st slot of the Games tab**).
+
+*(Want to self-host the closed DNS server on your own VPS? See [dns-host/README.md](dns-host/README.md).)*
+
+### Option B: Individual Variant Installer ELF *(via Existing Payload Loader)*
 
 1. Download one installer ELF from the [Releases](https://github.com/victorgmbraga/ps5-nano-jb/releases) page:
    - `nano-jb-kstuff-ng_vN.elf` — standalone **kstuff-ng**

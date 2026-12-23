@@ -1,0 +1,35 @@
+# PS5 Nano JB Public DNS (CoreDNS)
+# Strictly closed configuration — ZERO upstream forwarding, NOT an open resolver:
+#   - manuals.playstation.net -> this server's public IPv4 (PS5 User's Guide)
+#   - Sony / PlayStation update & telemetry domains -> 0.0.0.0 (blocked)
+#   - Everything else -> REFUSED (prevents DNS amplification abuse)
+
+manuals.playstation.net:53 {
+    template IN A {
+        answer "{{ .Name }} 60 IN A __SERVER_IP__"
+    }
+    template IN AAAA {
+        rcode NOERROR
+    }
+    errors
+}
+
+# Block PlayStation firmware updates and telemetry while keeping the
+# User's Guide override above active.
+playstation.net:53 playstation.com:53 sonyentertainmentnetwork.com:53 playstation.org:53 scea.com:53 {
+    template IN A {
+        answer "{{ .Name }} 300 IN A 0.0.0.0"
+    }
+    template IN AAAA {
+        rcode NOERROR
+    }
+    errors
+}
+
+# Refuse all other DNS queries (never operate as an open resolver).
+.:53 {
+    template ANY ANY {
+        rcode REFUSED
+    }
+    errors
+}

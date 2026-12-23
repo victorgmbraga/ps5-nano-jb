@@ -1,0 +1,26 @@
+services:
+  coredns:
+    image: coredns/coredns:1.12.1
+    container_name: ps5-nano-coredns
+    restart: unless-stopped
+    network_mode: host
+    command: ["-conf", "/etc/coredns/Corefile"]
+    volumes:
+      - ./Corefile:/etc/coredns/Corefile:ro
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ps5-nano-nginx
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+      - ./site:/usr/share/nginx/html:ro
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
