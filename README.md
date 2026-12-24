@@ -5,34 +5,46 @@
 <h1 align="center">PS5 Nano JB</h1>
 
 <p align="center">
-  Unified, self-contained PS5 homescreen WebKit jailbreak shortcut (<b>kstuff-ng</b> + <b>ShadowMountPlus</b> + <b>nanoDNS</b>) with automatic <b>PS5 Nano Store</b> setup.<br>
-  Supports firmwares <b>3.00&ndash;13.60</b> via Wobkot Relapse.<br>
-  Companion to <a href="https://github.com/victorgmbraga/ps5-nano-store">ps5-nano-store</a> (originally derived from <a href="https://github.com/itsPLK/ps5-webkit-autoloader">itsPLK/ps5-webkit-autoloader</a>)
+  An offline WebKit jailbreak shortcut for the PS5 home screen, bundled with
+  <a href="https://github.com/victorgmbraga/ps5-nano-store">PS5 Nano Store</a>.
 </p>
+
+> **Firmware compatibility**
+>
+> Wobkot Relapse supports PS5 firmware **3.00–13.60**. The supported range for
+> kstuff-ng, ShadowMountPlus, and nanoDNS depends on each upstream release.
 
 ## Why PS5 Nano JB?
 
-WebKit exploits are usually loaded by pointing your PS5's DNS at a third-party server on the internet. If that server goes down, changes, or disappears, your setup breaks.
-
-**PS5 Nano JB** installs a single, unified offline jailbreak shortcut (**Nano JB**, `WKKS00001`) bundling **kstuff-ng** + **ShadowMountPlus** + **nanoDNS**, and automatically installs **[PS5 Nano Store](https://github.com/victorgmbraga/ps5-nano-store)** (`WKMG00001`) right alongside it:
-
-- **Self-contained cache, no third-party DNS.** After a one-time install, all files live in the console's local HTML5 AppCache. No external host is needed.
-- **Fully offline after setup.** Once installed, launch **Nano JB** from your PS5 homescreen — no PC, DNS server, or internet connection required (Wobkot Relapse runs fully offline).
-- **Silent, one-shot execution.** Embeds pinned, SHA-256-verified **kstuff-ng**, **ShadowMountPlus**, and **nanoDNS** compressed inside a disposable runner. Opening **Nano JB** runs the WebKit exploit on a blank screen, closes the browser back to Home, applies a RAM-only `SceShellCore` crash guard, and spawns all three payloads in order. Local DNS (`127.0.0.1` for `nanoDNS`) is configured once during installation and is not overwritten on subsequent launches, so any custom PS5 DNS settings you change later are preserved.
-- **Automatic Nano Store companion install.** When you run the **Nano JB** installer (via User's Guide DNS or `elfldr`), it checks `/user/app/WKMG00001` and automatically installs or upgrades **[PS5 Nano Store](https://github.com/victorgmbraga/ps5-nano-store)** offline from a pinned, SHA-256-verified copy embedded in the installer (skipping automatically if an equal or newer **Nano Store** is already installed so it never downgrades).
-- **Clean Games-tab integration.** Placed first in the **Games** tab (`displayLocation = 138`, `sortPriority = 50`) and hides itself strictly in `SceShellUI` RAM once running, reappearing automatically after a reboot without modifying `app.db` or overwriting the HomeUI fast-boot cache.
-- **Isolated and coexists with upstream.** Uses its own PS5 Title ID (`WKKS00001`) and loopback AppCache port (`18182`), coexisting cleanly alongside **Nano Store** (`WKMG00001` / `18191`) and upstream `WebKit Autoloader` (`WKAL00001` / `18181`).
-
-> Wobkot supports firmwares **3.00–13.60**, while each bundled payload (`kstuff-ng`, `ShadowMountPlus`, `nanoDNS`) only runs on the firmwares supported by that upstream release.
+A third-party DNS server can change or go offline. After the initial installation,
+Nano JB keeps its files in the console's HTML5 AppCache. It runs from the home
+screen without a PC, external host, third-party DNS server, or internet connection.
 
 ## What Gets Installed
 
-A single pre-built installer ELF (`nano-jb_vN.elf`) is published on the [Releases](https://github.com/victorgmbraga/ps5-nano-jb/releases) page:
+Each [release](https://github.com/victorgmbraga/ps5-nano-jb/releases) provides one
+installer (`nano-jb_vN.elf`) for two shortcuts.
 
-| Homescreen Shortcut | Tab / Placement | Title ID / Port | Bundled Payloads / Behavior |
+| Shortcut | Home screen | Title ID | Local AppCache port |
 |---|---|---|---|
-| **Nano JB** | Games tab *(1st slot, RAM-only auto-hide)* | `WKKS00001` / `:18182` | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.17beta13b` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` *(sets PS5 DNS to `127.0.0.1` on install)* |
-| **Nano Store** *(auto-installed companion)* | Media tab | `WKMG00001` / `:18191` | [PS5 Nano Store](https://github.com/victorgmbraga/ps5-nano-store) on-console app store (`127.0.0.1:18199`) to install, update, or uninstall utility shortcuts (`ELF Loader`, `FTP`, `SMB`, `Web Server`, `File Manager`, `PS5Save`, `PSWloader`, `PS5 Linux`) and **Nano JB** |
+| **Nano JB** | Games, first slot | `WKKS00001` | `18182` |
+| **Nano Store** | Media | `WKMG00001` | `18191` |
+
+Both shortcuts can coexist with the original
+[WebKit Autoloader](https://github.com/itsPLK/ps5-webkit-autoloader)
+(`WKAL00001`, port `18181`), from which Nano JB was derived.
+
+**Nano JB** bundles [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` →
+[ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.17beta13b` →
+[nanoDNS](https://github.com/drakmor/nanoDNS) `0.4`.
+
+**Nano Store** runs on the console at `127.0.0.1:18199`. It can install, update,
+or uninstall Nano JB and these utility shortcuts — ELF Loader, FTP, SMB, Web Server,
+File Manager, PS5Save, PSWloader, and PS5 Linux.
+
+The installer checks `/user/app/WKMG00001`. If Nano Store is missing or the
+installed version is older or legacy, it installs the bundled copy offline.
+It skips Nano Store if the installed version is equal to or newer than the bundled one.
 
 > Looking for Payload Manager, `autoload.txt`, or a PC-hosted first install? See [itsPLK/ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader).
 
@@ -67,38 +79,47 @@ After the one-time install, launch **Nano JB** from the **Games** tab.
 
 The browser stays intentionally blank during execution, runs Wobkot Relapse, closes back to Home, starts `kstuff-ng` → `ShadowMountPlus` → `nanoDNS` in order, and hides the tile in `SceShellUI` RAM until the next reboot (without modifying your PS5 DNS settings on subsequent launches).
 
-## Security & Hardening
+A disposable runner holds the three compressed payloads. The launcher applies
+a RAM-only `SceShellCore` crash guard before starting them in a single run.
 
-- The temporary installer HTTP server binds to `127.0.0.1` only and uses an origin allow-list instead of `*` CORS.
-- `/install`, `/exit`, and `/clear-webkit-data` require `POST` plus the `X-WKALI-Request: 1` header.
-- Clearing WebKit data during self-heal closes `SceNKWebProcess` first and surgically removes only the active shortcut's loopback origin (`http_127.0.0.1_<port>`) from `ApplicationCache.db` (never following symlinks, rejecting over-long paths, and leaving all other shortcuts' AppCaches and cookies untouched).
-- The `/logs` stream and `/version` endpoint were removed.
+### Why does the shortcut disappear?
 
-## Additional Info
+Once all required payloads start and stay running, a RAM-only filter in
+`SceShellUI` (`launcher/shellui_hide.c`) hides Nano JB until
+the next reboot. It leaves `app.db` and the HomeUI fast-boot cache untouched.
 
-<details>
-<summary><i>How to update?</i></summary>
+After reboot, Nano JB returns to the first slot in Games
+(`displayLocation = 138`, `sortPriority = 50`).
+
+### How do I update Nano JB?
 
 Open **Nano Store** on your PS5 and click **Update Installed** — it fetches the latest `ps5-nano-jb` release and updates **Nano JB** in place (skipping the bundled companion installer automatically when an equal or newer **Nano Store** is already installed). You can also send `nano-jb_vN.elf` directly via `elfldr`.
-</details>
 
-<details>
-<summary><i>Why does the shortcut disappear after launching?</i></summary>
+## Security & Hardening
 
-After confirming every required payload started and stayed up, the launcher installs a RAM-only filter in `SceShellUI` (`launcher/shellui_hide.c`) that hides `WKKS00001` for the rest of the current boot without writing to `app.db` or overwriting the HomeUI fast-boot cache. Once you reboot the PS5, the shortcut reappears automatically in the first slot of the **Games** tab.
-</details>
+### Installer HTTP server
 
-<details>
-<summary><i>What happens if the AppCache download is corrupted during install?</i></summary>
+- The temporary server listens only on `127.0.0.1`. Its CORS policy allows specific origins instead of `*`.
+- `/install`, `/exit`, and `/clear-webkit-data` require `POST` and the `X-WKALI-Request: 1` header.
+- The `/logs` stream and `/version` endpoint were removed.
 
-The installer has a silent one-shot cache self-heal (`?retry=1` loop guard). If triggered, it closes the browser and surgically clears only the active shortcut's origin (`http_127.0.0.1_<port>`) from `ApplicationCache.db` before retrying — other installed shortcuts and cookies are left untouched (only falling back to resetting `ApplicationCache.db*` if SQLite itself reports database corruption).
-</details>
+### What happens if the AppCache download is corrupt?
 
-<details>
-<summary><i>How are bundled payload versions managed?</i></summary>
+The installer silently retries once. The `?retry=1` flag prevents a retry loop.
+Before retrying, it closes the browser (`SceNKWebProcess`) and removes only the
+active shortcut's origin (`http_127.0.0.1_<port>`) from `ApplicationCache.db`.
+The cleaner rejects overly long paths and never follows symlinks.
 
-`profiles/nano-jb.json` pins exact upstream release tags and SHA-256 digests for `kstuff-ng`, `ShadowMountPlus`, `nanoDNS`, and the bundled `Nano Store` companion installer, verified at build time before embedding (checked weekly in CI via `tools/check_updates.py`).
-</details>
+This cleanup preserves cookies and other shortcuts' caches. The installer resets
+`ApplicationCache.db*` **only if SQLite reports database corruption**. That reset
+can affect other shortcuts' caches.
+
+### How are bundled versions verified?
+
+[The release profile](profiles/nano-jb.json) pins the upstream release tags and
+SHA-256 digests for all three payloads and the Nano Store installer. The build
+verifies each file before embedding it. CI checks for updates weekly with
+[check_updates.py](tools/check_updates.py).
 
 ## For Developers
 
@@ -120,33 +141,53 @@ Build the unified installer ELF using **Docker** or **rootless Podman** (builds 
 COMPANION_INSTALLER=0 HIDE_AFTER_LAUNCH=0 ./build_release.sh
 ```
 
-Useful `Makefile` targets:
+### Makefile targets
 
-- `make test` — runs all offline Python and Node.js test suites (profiles, modular staging, HTTP policy, WebKit cleaner, browser close, combo runner, `SceShellCore` guard, `SceShellUI` hide, home placement, local DNS, companion installer policy/embedding, release manifest, installer & runner flows).
+- `make test` — runs the offline Python and Node.js suites covering
+  - profiles, modular staging, and the release manifest
+  - HTTP policy, WebKit cleanup, browser closure, and local DNS
+  - installer and runner flows, the combo runner, and companion installer policy and embedding
+  - the `SceShellCore` guard, `SceShellUI` hiding, and home screen placement
 - `make test-native` — runs the stubbed native installer helper tests.
 - `make all` / `make page` — compiles directly on the host (requires a local [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) via `PS5_PAYLOAD_SDK` or `/opt/ps5-payload-sdk`).
 - `make dev` — serves the built homescreen page locally at `http://127.0.0.1:8123` for preview.
-- `python3 tools/check_updates.py` — checks GitHub for newer upstream releases across `kstuff-ng`, `ShadowMountPlus`, `nanoDNS`, and `ps5-nano-store`.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for full details on Wobkot/Relapse staging, the two-stage `SceRedisServer` bootstrapper + disposable `runner.elf`, compressed sequential combo execution, `SceShellCore` RAM guard, `SceShellUI` hide hooks, and the companion installer flow.
+### Upstream updates
+
+`python3 tools/check_updates.py` checks GitHub for newer releases of `kstuff-ng`,
+`ShadowMountPlus`, `nanoDNS`, and `ps5-nano-store`.
+
+### Architecture
+
+[ARCHITECTURE.md](ARCHITECTURE.md) covers Wobkot/Relapse staging, the two-stage
+`SceRedisServer` bootstrapper and disposable `runner.elf`, sequential execution of
+compressed payloads, the `SceShellCore` RAM guard, `SceShellUI` hide hooks, and
+the companion installer.
 
 ## Credits
 
-* **[itsPLK](https://github.com/itsPLK)** — original [ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader) and [ps5-webkit-remote-loader](https://github.com/itsPLK/ps5-webkit-remote-loader)
-* **[ufm42](https://github.com/ufm42)** — [Wobkot](https://github.com/ufm42/wobkot), the active userland, ROP, and Relapse base
-* **[soniciso1](https://github.com/soniciso1)**, **[ntfargo](https://github.com/ntfargo)** & contributors — [Relapse](https://github.com/soniciso1/relapse)
-* **[john-tornblom](https://github.com/john-tornblom)** — [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) and [elfldr](https://github.com/ps5-payload-dev/elfldr)
-* **[EchoStretch](https://github.com/EchoStretch)** — [kstuff-ng](https://github.com/EchoStretch/kstuff-ng)
-* **[drakmor](https://github.com/drakmor)** — [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) and [nanoDNS](https://github.com/drakmor/nanoDNS)
-* **[owendswang](https://github.com/owendswang)** — [ps5-syslang](https://github.com/owendswang/ps5-syslang) (`SceShellUI` thread bootstrap reference)
-* **[skimasklover](https://github.com/skimasklover/Relapse-RDR2-Fix)** — upstream reference for the `SceShellCore` guard
-* See [ps5-webkit-remote-loader](https://github.com/itsPLK/ps5-webkit-remote-loader) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for runtime, toolchain, and third-party license notices.
-* Everyone else contributing to the PS5 homebrew scene.
+| Contributor | Contribution |
+|---|---|
+| [itsPLK](https://github.com/itsPLK) | original [ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader) and [ps5-webkit-remote-loader](https://github.com/itsPLK/ps5-webkit-remote-loader) |
+| [ufm42](https://github.com/ufm42) | [Wobkot](https://github.com/ufm42/wobkot), the active userland, ROP, and Relapse base |
+| [soniciso1](https://github.com/soniciso1), [ntfargo](https://github.com/ntfargo) & contributors | [Relapse](https://github.com/soniciso1/relapse) |
+| [john-tornblom](https://github.com/john-tornblom) | [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) and [elfldr](https://github.com/ps5-payload-dev/elfldr) |
+| [EchoStretch](https://github.com/EchoStretch) | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) |
+| [drakmor](https://github.com/drakmor) | [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) and [nanoDNS](https://github.com/drakmor/nanoDNS) |
+| [owendswang](https://github.com/owendswang) | [ps5-syslang](https://github.com/owendswang/ps5-syslang) (`SceShellUI` thread bootstrap reference) |
+| [skimasklover](https://github.com/skimasklover/Relapse-RDR2-Fix) | upstream reference for the `SceShellCore` guard |
+
+Thanks to everyone else who contributes to the PS5 homebrew scene.
 
 ## Disclaimer
 
-This tool is provided as-is for research and development purposes only. Use at your own risk. The developers are not responsible for any damage, data loss, or consequences resulting from the use of this software.
+This software is provided as is for research and development only. Use it at
+your own risk. The developers are not responsible for damage, data loss, or
+other consequences of using it.
 
 ## License
 
-This project is licensed under the GPL-3.0 License — see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for bundled payload licenses and required notices.
+PS5 Nano JB is licensed under [GPL-3.0](LICENSE). See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
+[ps5-webkit-remote-loader](https://github.com/itsPLK/ps5-webkit-remote-loader)
+for bundled payload licenses and required runtime, toolchain, and third-party notices.
