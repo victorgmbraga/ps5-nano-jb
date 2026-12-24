@@ -31,7 +31,7 @@ A single pre-built installer ELF (`nano-jb_vN.elf`) is published on the [Release
 
 | Homescreen Shortcut | Tab / Placement | Title ID / Port | Bundled Payloads / Behavior |
 |---|---|---|---|
-| **Nano JB** | Games tab *(1st slot, RAM-only auto-hide)* | `WKKS00001` / `:18182` | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.7beta13` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` *(sets PS5 DNS to `127.0.0.1` on install)* |
+| **Nano JB** | Games tab *(1st slot, RAM-only auto-hide)* | `WKKS00001` / `:18182` | [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` → [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.17beta13b` → [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4` *(sets PS5 DNS to `127.0.0.1` on install)* |
 | **Nano Store** *(auto-installed companion)* | Media tab | `WKMG00001` / `:18191` | [PS5 Nano Store](https://github.com/victorgmbraga/ps5-nano-store) on-console app store (`127.0.0.1:18199`) to install, update, or uninstall utility shortcuts (`ELF Loader`, `FTP`, `SMB`, `Web Server`, `File Manager`, `PS5Save`, `PSWloader`, `PS5 Linux`) and **Nano JB** |
 
 > Looking for Payload Manager, `autoload.txt`, or a PC-hosted first install? See [itsPLK/ps5-webkit-autoloader](https://github.com/itsPLK/ps5-webkit-autoloader).

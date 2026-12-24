@@ -55,7 +55,7 @@ def main():
             "unexpected kstuff-ng step in nano-jb")
     require(
         default["payloads"][1]["repo"] == "drakmor/ShadowMountPlus"
-        and default["payloads"][1]["asset"] == "ShadowMountPlus_1.7beta13.zip"
+        and default["payloads"][1]["asset"] == "ShadowMountPlus_1.17beta13b.zip"
         and default["payloads"][1]["archive_member"] == "shadowmountplus.elf"
         and os.path.basename(default["payloads"][1]["dest"]) == "shadowmountplus.elf",
         "unexpected ShadowMountPlus step in nano-jb",

@@ -16,9 +16,9 @@
     "title_id": "WKMG00001",
     "thread_name": "wkmn.elf",
     "repo": "victorgmbraga/ps5-nano-store",
-    "tag": "v3",
-    "asset": "nano-store-shortcut_v3.elf",
-    "sha256": "6a5d7ffe2a7b5530efa31f258364c7396575a585a461d3871baf52178636db7f"
+    "tag": "v5",
+    "asset": "nano-store-shortcut_v5.elf",
+    "sha256": "a9ae8bead6e52fcf9707e316b669dc4f1390ed7caf871e1a0b36fd802c023efe"
   },
   "payloads": [
     {
@@ -38,11 +38,11 @@
       "name": "ShadowMountPlus",
       "process_name": "shadowmountplus.elf",
       "repo": "drakmor/ShadowMountPlus",
-      "tag": "1.7beta13",
-      "asset": "ShadowMountPlus_1.7beta13.zip",
+      "tag": "1.17beta13b",
+      "asset": "ShadowMountPlus_1.17beta13b.zip",
       "archive_member": "shadowmountplus.elf",
-      "asset_sha256": "14091b0d8b5cf50b25fe150f6f2735636f769dd9d2513408829121692fa9a14c",
-      "sha256": "726728b27aa1954e6bc1bf5a7559da0c5c7981abc890cb517c219700ceab37cb",
+      "asset_sha256": "2669eae40df316aead92a179d8f6213bc331a2dd155bdbaab006cef1c352c184",
+      "sha256": "ae28a25402ffa3d11edf0de835aab052d2514ac7b1a4b0a50c38ddb853b5986e",
       "shell_icon": {
         "title_id": "FAKE10101",
         "icon": "assets/shadowmount-plus-icon.svg",

@@ -115,11 +115,11 @@ static void wait_for_browser_settle(void) {
   }
 
   if (!is_lightweight) {
-    /* Let the kernel finish reclaiming and coalescing freed WebKit/Wobkot
-     * pages before kstuff-ng attempts its 4 MiB M_NOWAIT allocations at
-     * core_main.c:125. Wait a full 2.0 s after exit (or 1.0 s if WebKit
-     * stayed suspended after max_polls). */
-    ps5_sleep_ms(browser_exited ? 2000u : 1000u);
+    /* Let the kernel finish reclaiming freed WebKit/Wobkot pages and settling
+     * CPU-set transitions (ExpandCpuSetMode) before kstuff-ng runs its setup
+     * and 4 MiB M_NOWAIT allocations at core_main.c:125. Wait 4.0 s after exit
+     * (or 2.0 s if WebKit stayed suspended after max_polls). */
+    ps5_sleep_ms(browser_exited ? 4000u : 2000u);
   }
 }
 
