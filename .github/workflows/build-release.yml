@@ -13,6 +13,15 @@ on:
       profile:
         type: string
         default: all
+    secrets:
+      DNS_HOST:
+        required: false
+      DNS_USER:
+        required: false
+      DNS_SSH_KEY:
+        required: false
+      DNS_SSH_KNOWN_HOSTS:
+        required: false
 
 permissions:
   contents: read
@@ -29,6 +38,7 @@ jobs:
       full_version: ${{ steps.version.outputs.full_version }}
       sha: ${{ steps.version.outputs.sha }}
       mark_latest: ${{ steps.version.outputs.mark_latest }}
+      dns_launcher_size: ${{ steps.dns_site.outputs.launcher_size }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -154,6 +164,25 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Build DNS host site
+        id: dns_site
+        if: steps.version.outputs.mark_latest == 'true' && !inputs.prerelease
+        run: |
+          set -euo pipefail
+          ./dns-host/build_site.sh --elf-dir release-assets --tag "$RELEASE_TAG"
+          tar -C dns-host/site -czf dns-site.tar.gz .
+          launcher_size="$(wc -c < dns-host/site/run/shared/dns-nano-jb-launcher.elf | tr -d '[:space:]')"
+          echo "launcher_size=${launcher_size}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload DNS site bundle
+        if: steps.version.outputs.mark_latest == 'true' && !inputs.prerelease
+        uses: actions/upload-artifact@v4
+        with:
+          name: dns-site
+          path: dns-site.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
   publish:
     needs: build
     runs-on: ubuntu-latest
@@ -244,3 +273,65 @@ jobs:
 
           gh release create "$TAG" --target "$SHA" --title "$title" \
             --notes-file release_body.md "${flags[@]}" "${elf_files[@]}"
+
+  deploy-dns:
+    needs: [build, publish]
+    if: needs.build.outputs.mark_latest == 'true' && !inputs.prerelease
+    runs-on: ubuntu-latest
+    permissions: {}
+    concurrency:
+      group: deploy-dns
+      cancel-in-progress: false
+    steps:
+      - name: Download DNS site bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: dns-site
+
+      - name: Deploy static site to PS5 Nano DNS host
+        env:
+          DNS_HOST: ${{ secrets.DNS_HOST }}
+          DNS_USER: ${{ secrets.DNS_USER }}
+          DNS_SSH_KEY: ${{ secrets.DNS_SSH_KEY }}
+          DNS_SSH_KNOWN_HOSTS: ${{ secrets.DNS_SSH_KNOWN_HOSTS }}
+          TAG: ${{ needs.build.outputs.tag }}
+          EXPECTED_LAUNCHER_SIZE: ${{ needs.build.outputs.dns_launcher_size }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DNS_HOST:-}" || -z "${DNS_USER:-}" || -z "${DNS_SSH_KEY:-}" || -z "${DNS_SSH_KNOWN_HOSTS:-}" ]]; then
+            echo "DNS deploy secrets not configured; skipping automated DNS deploy."
+            exit 0
+          fi
+
+          TMP="$(mktemp -d)"
+          chmod 700 "$TMP"
+          trap 'rm -rf "$TMP"' EXIT
+
+          printf '%s\n' "$DNS_SSH_KEY" > "$TMP/id_ed25519"
+          chmod 600 "$TMP/id_ed25519"
+          printf '%s\n' "$DNS_SSH_KNOWN_HOSTS" > "$TMP/known_hosts"
+          chmod 600 "$TMP/known_hosts"
+
+          ssh -T \
+            -i "$TMP/id_ed25519" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$TMP/known_hosts" \
+            -o ConnectTimeout=15 \
+            "${DNS_USER}@${DNS_HOST}" < dns-site.tar.gz
+
+          echo "Verifying live HTTPS response on ${DNS_HOST}..."
+          body="$(curl -fsSk --max-time 15 --resolve "manuals.playstation.net:443:${DNS_HOST}" https://manuals.playstation.net/)"
+          if ! grep -Fq "$TAG" <<< "$body"; then
+            echo "Error: live index.html on ${DNS_HOST} does not contain expected tag ${TAG}." >&2
+            exit 1
+          fi
+
+          headers="$(curl -fsSkI --max-time 15 --resolve "manuals.playstation.net:443:${DNS_HOST}" https://manuals.playstation.net/run/shared/dns-nano-jb-launcher.elf)"
+          actual_size="$(awk 'tolower($1)=="content-length:" {gsub(/\r/,"",$2); print $2}' <<< "$headers")"
+          if [[ "$actual_size" != "$EXPECTED_LAUNCHER_SIZE" ]]; then
+            echo "Error: live launcher Content-Length (${actual_size:-empty}) != expected (${EXPECTED_LAUNCHER_SIZE})." >&2
+            exit 1
+          fi
+          echo "Verified live DNS host ${DNS_HOST} is serving ${TAG} (launcher=${actual_size} bytes)."

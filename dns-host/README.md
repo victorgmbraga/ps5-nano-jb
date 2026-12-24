@@ -23,3 +23,23 @@ Self-contained Docker stack (`CoreDNS` + `nginx`) that shows a lightweight 5-sec
    cd /opt/ps5-nano-dns
    ./setup.sh <YOUR_PUBLIC_IPV4>
    ```
+
+## Automated Deploys (GitHub Actions)
+
+Stable releases built by `.github/workflows/release.yml` automatically build `dns-host/site/` and deploy it to the DNS host right after publishing (and `.github/workflows/deploy-dns.yml` allows re-deploying any release tag on demand).
+
+On the DNS host:
+
+1. Install the validated forced-command receiver script as `root`:
+   ```sh
+   sudo install -o root -g root -m 0755 deploy-site.sh /opt/ps5-nano-dns/deploy-site.sh
+   ```
+2. Add a dedicated SSH deploy public key to `~/.ssh/authorized_keys` restricted to that script only:
+   ```text
+   restrict,command="/opt/ps5-nano-dns/deploy-site.sh" ssh-ed25519 <PUBKEY> github-actions-ps5-nano-dns
+   ```
+3. Configure these GitHub Actions repository secrets (if omitted, the deploy step is skipped cleanly):
+   - `DNS_HOST` — public IPv4 or hostname of the DNS VPS
+   - `DNS_USER` — SSH user owning `/opt/ps5-nano-dns/site`
+   - `DNS_SSH_KEY` — private key matching the restricted `authorized_keys` entry
+   - `DNS_SSH_KNOWN_HOSTS` — pinned SSH host key line (`<host> ssh-ed25519 <key>`)

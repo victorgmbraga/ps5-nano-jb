@@ -32,6 +32,7 @@ if [ -z "$(docker images -q "$IMAGE_NAME")" ]; then
     docker build -t "$IMAGE_NAME" -f "$ROOT/third_party/ps5-webkit-remote-loader/Dockerfile.sdk" "$ROOT/third_party/ps5-webkit-remote-loader"
 fi
 
+mkdir -p "$ROOT/build"
 WORK="$(mktemp -d "$ROOT/build/dns-work.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
