@@ -16,9 +16,9 @@
     "title_id": "WKMG00001",
     "thread_name": "wkmn.elf",
     "repo": "victorgmbraga/ps5-nano-store",
-    "tag": "v5",
-    "asset": "nano-store-shortcut_v5.elf",
-    "sha256": "a9ae8bead6e52fcf9707e316b669dc4f1390ed7caf871e1a0b36fd802c023efe"
+    "tag": "v9",
+    "asset": "nano-store-shortcut_v9.elf",
+    "sha256": "146a4f13a7804f11a087d78e4585291d3244c80d90940c4cef65fe4f148cc252"
   },
   "payloads": [
     {
