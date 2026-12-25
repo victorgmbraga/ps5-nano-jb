@@ -36,7 +36,7 @@ Both shortcuts can coexist with the original
 
 **Nano JB** bundles [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` →
 [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.17beta13b` →
-[nanoDNS](https://github.com/drakmor/nanoDNS) `0.4`.
+[nanoDNS](https://github.com/drakmor/nanoDNS) `0.4a`.
 
 **Nano Store** runs on the console at `127.0.0.1:18199`. It can install, update,
 or uninstall Nano JB and these utility shortcuts — ELF Loader, FTP, SMB, Web Server,
