@@ -2,7 +2,8 @@
 
 /*
  * Check whether the PS5 WebKit content process (SceNKWebProcess) is currently
- * running. Returns 1 if running, 0 otherwise.
+ * running. Returns 1 if running, 0 if confirmed absent, or -1 on sysctl/memory
+ * error (so callers never mistake a transient error for browser exit).
  */
 int wkal_browser_is_running(void);
 

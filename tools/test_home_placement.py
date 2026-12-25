@@ -489,7 +489,7 @@ def main():
                     cc,
                     "-O1",
                     "-I" + SQLITE_DIR,
-                    "-DSQLITE_THREADSAFE=0",
+                    "-DSQLITE_THREADSAFE=1",
                     "-DSQLITE_OMIT_LOAD_EXTENSION=1",
                     "-DSQLITE_ENABLE_JSON1=1",
                     "-c",
@@ -507,6 +507,7 @@ def main():
                     "-Wextra",
                     "-Werror",
                     "-O1",
+                    "-pthread",
                     "-I" + os.path.join(REPO, "include"),
                     "-I" + SQLITE_DIR,
                     os.path.join(REPO, "src", "home_placement.c"),
@@ -544,6 +545,22 @@ def main():
                 "SELECT dispLocation, sortPriority FROM tbl_contentinfo WHERE titleId='WKKS00001'"
             ).fetchone() == (138, 50)
             con_ni.close()
+
+            # Existing but read-only appinfo.db must fail cleanly before mutating app.db
+            if os.geteuid() != 0:
+                ro_app_db = os.path.join(tmp, "ro_app.db")
+                ro_info_db = os.path.join(tmp, "ro_appinfo.db")
+                create_legacy_fixture_dbs(ro_app_db, ro_info_db)
+                os.chmod(ro_info_db, 0o444)
+                try:
+                    subprocess.run([db_bin, "--expect-db-err", ro_app_db, ro_info_db], check=True)
+                    con_ro = sqlite3.connect(ro_app_db)
+                    assert con_ro.execute(
+                        "SELECT dispLocation, sortPriority FROM tbl_contentinfo WHERE titleId='WKKS00001'"
+                    ).fetchone() == (188, 100)
+                    con_ro.close()
+                finally:
+                    os.chmod(ro_info_db, 0o644)
 
             print("Home placement checks passed: pure helpers + live SQLite app.db/appinfo.db fixtures (FW 11.60 + FW 5-10 field_list + legacy schemas).")
         else:

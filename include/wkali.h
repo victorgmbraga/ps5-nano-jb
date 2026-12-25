@@ -53,5 +53,17 @@
 #define ROUTE_CLEAR_WEBKIT_DATA "/clear-webkit-data"
 #define ROUTE_EXIT "/exit"
 
+#include <stdint.h>
+
+/* Serialize filesystem/SQLite action operations (e.g. /install and self-heal
+ * AppCache cleanup that temporarily adjusts EUID) across MHD threads and main. */
+void wkal_action_lock(void);
+void wkal_action_unlock(void);
+
+/* Monotonic clock & HTTP activity helpers for the installer watchdog. */
+int64_t wkal_monotonic_ms(void);
+int64_t wkal_http_last_activity_ms(void);
+int wkal_install_in_progress(void);
+
 /* Native platform helpers are owned by remote-loader. */
 #include "installer_support.h"

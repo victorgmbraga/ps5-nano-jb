@@ -114,6 +114,28 @@ int wkal_companion_should_install(const char *apps_root,
     return 0; /* Already installed at same or newer version */
 }
 
+int wkal_companion_verify_installed(const char *apps_root,
+                                    const char *title_id,
+                                    const char *expected_profile,
+                                    const char *expected_repo,
+                                    const char *bundled_tag) {
+    if (!apps_root || !title_id || strlen(title_id) != 9)
+        return 0;
+
+    char param_path[320];
+    int n = snprintf(param_path, sizeof(param_path), "%s/%s/sce_sys/param.json",
+                     apps_root, title_id);
+    if (n <= 0 || (size_t)n >= sizeof(param_path))
+        return 0;
+
+    struct stat st;
+    if (stat(param_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+        return 0;
+
+    return wkal_companion_should_install(apps_root, title_id, expected_profile,
+                                         expected_repo, bundled_tag) == 0 ? 1 : 0;
+}
+
 #ifndef WKAL_COMPANION_HOST_TEST
 
 #include <signal.h>
@@ -251,13 +273,14 @@ int wkal_companion_install_if_needed(void) {
 
     (void)wkal_wait_browser_closed(4000u);
 
-    char param_path[256];
-    struct stat st;
-    snprintf(param_path, sizeof(param_path), "/user/app/%s/sce_sys/param.json",
-             WKAL_COMPANION_TITLE_ID);
-    if (!exit_ok || stat(param_path, &st) != 0) {
-        installer_log("[WKALI] Companion %s install did not produce %s\n",
-                      WKAL_COMPANION_NAME, param_path);
+    if (!exit_ok ||
+        !wkal_companion_verify_installed("/user/app",
+                                         WKAL_COMPANION_TITLE_ID,
+                                         WKAL_COMPANION_PROFILE_ID,
+                                         WKAL_COMPANION_REPO,
+                                         WKAL_COMPANION_TAG)) {
+        installer_log("[WKALI] Companion %s install verification failed for %s (%s)\n",
+                      WKAL_COMPANION_NAME, WKAL_COMPANION_TITLE_ID, WKAL_COMPANION_TAG);
         return WKAL_COMPANION_FAILED;
     }
 

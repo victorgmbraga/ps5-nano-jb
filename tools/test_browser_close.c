@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -31,6 +32,9 @@ static TestUriParam last_param;
 static unsigned int sleep_calls = 0;
 static unsigned int sleep_total_ms = 0;
 static int clear_browser_after_sleeps = -1;
+static int sysctl_fail_enomem_count = 0;
+static int sysctl_always_fail_errno = 0;
+static int sysctl_data_calls = 0;
 
 void wkal_test_sleep_ms(unsigned int ms) {
     sleep_calls++;
@@ -61,12 +65,24 @@ int sysctl(int *mib, unsigned int miblen, void *oldp, size_t *oldlenp,
     assert(miblen == 4);
     assert(mib[0] == CTL_KERN && mib[1] == KERN_PROC && mib[2] == KERN_PROC_PROC);
     size_t needed = fake_proc_count * sizeof(struct kinfo_proc);
+    if (sysctl_always_fail_errno != 0) {
+        errno = sysctl_always_fail_errno;
+        return -1;
+    }
     if (oldp == NULL) {
         *oldlenp = needed;
         return 0;
     }
-    if (*oldlenp < needed)
+    sysctl_data_calls++;
+    if (sysctl_fail_enomem_count > 0) {
+        sysctl_fail_enomem_count--;
+        errno = ENOMEM;
         return -1;
+    }
+    if (*oldlenp < needed) {
+        errno = ENOMEM;
+        return -1;
+    }
     memcpy(oldp, fake_procs, needed);
     *oldlenp = needed;
     return 0;
@@ -132,6 +148,9 @@ static void reset_state(void) {
     sleep_calls = 0;
     sleep_total_ms = 0;
     clear_browser_after_sleeps = -1;
+    sysctl_fail_enomem_count = 0;
+    sysctl_always_fail_errno = 0;
+    sysctl_data_calls = 0;
 }
 
 static void add_proc(int structsize, const char *comm) {
@@ -217,6 +236,23 @@ int main(void) {
     add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
     assert(wkal_wait_browser_closed(350u) == 0);
     assert(sleep_total_ms == 350u);
+
+    /* 9. Transient ENOMEM from sysctl retries cleanly instead of false negative. */
+    reset_state();
+    add_proc((int)sizeof(struct kinfo_proc), "SceRedisServer");
+    add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
+    sysctl_fail_enomem_count = 2;
+    assert(wkal_browser_is_running() == 1);
+    assert(sysctl_data_calls == 3);
+
+    /* 10. Persistent sysctl failure returns -1 and does NOT trick wait into
+     *     believing the browser already exited. */
+    reset_state();
+    add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
+    sysctl_always_fail_errno = EIO;
+    assert(wkal_browser_is_running() == -1);
+    assert(wkal_wait_browser_closed(200u) == 0);
+    assert(sleep_total_ms == 200u);
 
     return 0;
 }

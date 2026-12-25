@@ -18,6 +18,7 @@
 
 #ifndef WKAL_HOME_PLACEMENT_NO_SQLITE
 #include <dirent.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "sqlite3.h"
@@ -707,11 +708,15 @@ static char *hp_patch_field_list_bundle(const char *json,
     return (cur != json) ? cur : NULL;
 }
 
-int wkal_home_placement_apply_paths(const char *app_db_path,
-                                    const char *appinfo_db_path,
-                                    const char *title_id,
-                                    int disp_location,
-                                    int sort_priority) {
+static int hp_apply_paths_ex(const char *app_db_path,
+                             const char *appinfo_db_path,
+                             const char *title_id,
+                             int disp_location,
+                             int sort_priority,
+                             int *out_app_db_committed) {
+    if (out_app_db_committed) {
+        *out_app_db_committed = 0;
+    }
     if (!app_db_path || !wkal_hp_validate_title_id(title_id)) {
         return WKAL_HP_ERR_INVALID;
     }
@@ -732,7 +737,8 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
     char *patched_cjson = NULL;
     int rc = WKAL_HP_ERR_DB;
 
-    if (sqlite3_open_v2(app_db_path, &app_db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK) {
+    if (sqlite3_open_v2(app_db_path, &app_db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK ||
+        sqlite3_db_readonly(app_db, "main") != 0) {
         goto out;
     }
     sqlite3_busy_timeout(app_db, WKAL_HP_BUSY_TIMEOUT_MS);
@@ -747,14 +753,16 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
     }
 
     if (appinfo_db_path && appinfo_db_path[0]) {
-        if (sqlite3_open_v2(appinfo_db_path, &info_db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK) {
+        struct stat info_st;
+        if (stat(appinfo_db_path, &info_st) == 0) {
+            if (sqlite3_open_v2(appinfo_db_path, &info_db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK ||
+                sqlite3_db_readonly(info_db, "main") != 0) {
+                goto out;
+            }
             sqlite3_busy_timeout(info_db, WKAL_HP_BUSY_TIMEOUT_MS);
             hp_exec(info_db, "PRAGMA temp_store=MEMORY;");
-        } else {
-            if (info_db) {
-                sqlite3_close(info_db);
-                info_db = NULL;
-            }
+        } else if (errno != ENOENT) {
+            goto out;
         }
     }
     struct hp_info_schema info_sc;
@@ -1035,6 +1043,9 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
         hp_exec(app_db, "ROLLBACK;");
         goto out;
     }
+    if (out_app_db_committed) {
+        *out_app_db_committed = 1;
+    }
 
     /* 2. Atomic transaction on appinfo.db (only tables present in this firmware) */
     if (info_db && (info_sc.has_appinfo_tbl || info_sc.has_conceptinfo_tbl)) {
@@ -1178,17 +1189,28 @@ static void hp_clear_asi_query_cache(const char *home_priv_dir) {
     closedir(d);
 }
 
+int wkal_home_placement_apply_paths(const char *app_db_path,
+                                    const char *appinfo_db_path,
+                                    const char *title_id,
+                                    int disp_location,
+                                    int sort_priority) {
+    return hp_apply_paths_ex(app_db_path, appinfo_db_path, title_id,
+                             disp_location, sort_priority, NULL);
+}
+
 int wkal_home_placement_apply(const char *title_id,
                               int disp_location,
                               int sort_priority) {
-    int rc = wkal_home_placement_apply_paths(WKAL_HP_APP_DB_PATH,
-                                             WKAL_HP_APPINFO_DB_PATH,
-                                             title_id,
-                                             disp_location,
-                                             sort_priority);
-    if (rc == WKAL_HP_APPLIED) {
-        /* Drop any stale NPXS40002 fast-boot experience list so the very next
-         * boot picks up the updated tab and sortPriority immediately. */
+    int app_db_committed = 0;
+    int rc = hp_apply_paths_ex(WKAL_HP_APP_DB_PATH,
+                               WKAL_HP_APPINFO_DB_PATH,
+                               title_id,
+                               disp_location,
+                               sort_priority,
+                               &app_db_committed);
+    if (rc == WKAL_HP_APPLIED || app_db_committed) {
+        /* Drop any stale NPXS40002 fast-boot experience list whenever app.db
+         * was modified so the next boot picks up the updated placement. */
         hp_clear_asi_query_cache(WKAL_HP_HOME_PRIV_DIR);
     }
     return rc;

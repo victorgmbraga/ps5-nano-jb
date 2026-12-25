@@ -178,7 +178,7 @@ $(SQLITE_C) $(SQLITE_H): tools/download_sqlite.sh
 $(SQLITE_OBJ): $(SQLITE_C) $(SQLITE_H)
 	@mkdir -p $(dir $@)
 	$(CC) -Os -ffunction-sections -fdata-sections -I$(SQLITE_DIR) \
-	    -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION=1 -DSQLITE_ENABLE_JSON1=1 \
+	    -DSQLITE_THREADSAFE=1 -DSQLITE_OMIT_LOAD_EXTENSION=1 -DSQLITE_ENABLE_JSON1=1 \
 	    -c $(SQLITE_C) -o $@
 
 $(ELF): registry icons $(EXTRA_ELF_DEPS) $(EXTRA_ELF_OBJS) $(SRCS) $(wildcard include/*.h) $(wildcard src/*.h) $(INSTALLER_COMMON_HEADERS)

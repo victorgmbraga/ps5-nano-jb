@@ -59,6 +59,8 @@
   window.WKAL_RUN_AUTOLOADER = runAutoloader;
 
   if (!window.WKAL_DISABLE_AUTORUN) {
-    runAutoloader().catch(function () {});
+    runAutoloader().catch(function () {
+      closeBrowser();
+    });
   }
 }());

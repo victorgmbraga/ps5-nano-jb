@@ -26,6 +26,29 @@
   var healing = false;
   var version = '[[VERSION_PLACEHOLDER]]';
   var cacheReady = false;
+  var settleTimer = null;
+  var stallTimer = null;
+  var SETTLE_FALLBACK_MS = 5000;
+  var STALL_TIMEOUT_MS = 60000;
+
+  function clearTimers() {
+    if (typeof clearTimeout !== 'function') return;
+    if (settleTimer !== null) { clearTimeout(settleTimer); settleTimer = null; }
+    if (stallTimer !== null) { clearTimeout(stallTimer); stallTimer = null; }
+  }
+
+  function resetStallTimer() {
+    if (failed || cacheReady || typeof setTimeout !== 'function') return;
+    if (stallTimer !== null && typeof clearTimeout === 'function') {
+      clearTimeout(stallTimer);
+    }
+    stallTimer = setTimeout(function () {
+      stallTimer = null;
+      if (failed || cacheReady) return;
+      if (downloading) selfHeal();
+      else exitFailed();
+    }, STALL_TIMEOUT_MS);
+  }
 
   // Action routes require POST and this marker. A cross-origin form cannot set
   // a custom header; the server's CORS allow-list rejects the preflight.
@@ -52,6 +75,7 @@
   var unsupported = !!match && !hasWobkot;
 
   function exitFailed() {
+    clearTimers();
     failed = true;
     action('/exit').catch(function () { });
     tryClose();
@@ -62,6 +86,7 @@
   // installer re-launches with ?retry=1. Never loops on retry=1.
   function selfHeal() {
     if (failed || healing) return;
+    clearTimers();
     if (isRetry) {
       exitFailed();
       return;
@@ -77,11 +102,15 @@
 
   function install() {
     if (failed || cacheReady) return;
+    clearTimers();
     downloading = false;
     cacheReady = true;
     // Check the active cache before creating its homescreen shortcut.
     fetch('/app/' + version + '/__complete__')
-      .then(function (response) { return response.text(); })
+      .then(function (response) {
+        if (response.ok === false) return '';
+        return response.text();
+      })
       .then(function (marker) {
         if (marker.trim() !== version) {
           selfHeal();
@@ -100,6 +129,19 @@
       .catch(function () { exitFailed(); });
   }
 
+  function onUpdateReady() {
+    if (failed || cacheReady) return;
+    downloading = false;
+    // swapCache() throws InvalidStateError unless the cache is genuinely
+    // UPDATEREADY, which is not the case when an update finished having replaced
+    // nothing. Never fatal: install() re-reads the __complete__ marker, so an
+    // unswapped cache is still validated before the shortcut is created.
+    if (cache.status === cache.UPDATEREADY) {
+      try { cache.swapCache(); } catch (error) { /* already the active cache */ }
+    }
+    install();
+  }
+
   if (unsupported) {
     exitFailed();
     return;
@@ -112,21 +154,12 @@
 
   cache.addEventListener('downloading', function () {
     downloading = true;
+    resetStallTimer();
   });
+  cache.addEventListener('progress', resetStallTimer);
   cache.addEventListener('cached', install);
   cache.addEventListener('noupdate', install);
-  cache.addEventListener('updateready', function () {
-    if (failed || cacheReady) return;
-    downloading = false;
-    // swapCache() throws InvalidStateError unless the cache is genuinely
-    // UPDATEREADY, which is not the case when an update finished having replaced
-    // nothing. Never fatal: install() re-reads the __complete__ marker, so an
-    // unswapped cache is still validated before the shortcut is created.
-    if (cache.status === cache.UPDATEREADY) {
-      try { cache.swapCache(); } catch (error) { /* already the active cache */ }
-    }
-    install();
-  });
+  cache.addEventListener('updateready', onUpdateReady);
   cache.addEventListener('error', function () {
     if (failed || cacheReady) return;
     if (downloading) selfHeal();
@@ -136,6 +169,22 @@
     if (failed || cacheReady) return;
     exitFailed();
   });
+
+  // Guard against missed AppCache events (already settled before listeners
+  // attached) and silent stalls that never fire error/cached/noupdate.
+  if (typeof setTimeout === 'function') {
+    settleTimer = setTimeout(function () {
+      settleTimer = null;
+      if (failed || cacheReady || downloading) return;
+      if (cache.status === cache.UPDATEREADY) {
+        onUpdateReady();
+      } else if ((cache.IDLE !== undefined && cache.status === cache.IDLE) ||
+                 (cache.CACHED !== undefined && cache.status === cache.CACHED)) {
+        install();
+      }
+    }, SETTLE_FALLBACK_MS);
+    resetStallTimer();
+  }
 })();
 </script>
 </body>

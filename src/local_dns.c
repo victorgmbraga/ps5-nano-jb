@@ -186,38 +186,38 @@ int wkal_local_dns_apply_with_ops(const wkal_local_dns_ops_t *ops,
 
 #if defined(__PROSPERO__) && !defined(WKAL_LOCAL_DNS_HOST_TEST)
 #include <dlfcn.h>
+#include <pthread.h>
 
 /* Resolve SceRegMgr and SceNet dynamically via dlopen/dlsym instead of DT_NEEDED
  * linker imports, so installer.elf still loads cleanly on any firmware where an
  * internal symbol (e.g. sceNetSetDnsInfoToKernel) is absent or renamed. */
-static void local_dns_resolve_ops(wkal_local_dns_ops_t *ops) {
-    static int initialized = 0;
-    static wkal_local_dns_ops_t cached;
+static pthread_once_t local_dns_ops_once = PTHREAD_ONCE_INIT;
+static wkal_local_dns_ops_t local_dns_ops_cached;
 
-    if (!initialized) {
-        memset(&cached, 0, sizeof(cached));
+static void local_dns_init_ops_once(void) {
+    memset(&local_dns_ops_cached, 0, sizeof(local_dns_ops_cached));
 
-        void *h_reg = dlopen("libSceRegMgr.sprx", RTLD_LAZY);
-        if (h_reg) {
-            cached.reg_get_int = (int (*)(long, int *))dlsym(h_reg, "sceRegMgrGetInt");
-            cached.reg_set_int = (int (*)(long, int))dlsym(h_reg, "sceRegMgrSetInt");
-            cached.reg_get_str = (int (*)(long, char *, int))dlsym(h_reg, "sceRegMgrGetStr");
-            cached.reg_set_str = (int (*)(long, const char *, int))dlsym(h_reg, "sceRegMgrSetStr");
-        }
-
-        void *h_net = dlopen("libSceNet.sprx", RTLD_LAZY);
-        if (h_net) {
-            cached.net_init = (int (*)(void))dlsym(h_net, "sceNetInit");
-            cached.net_get_dns_info = (int (*)(void *, int))dlsym(h_net, "sceNetGetDnsInfo");
-            cached.net_set_dns_info_to_kernel =
-                (int (*)(const void *, int))dlsym(h_net, "sceNetSetDnsInfoToKernel");
-            cached.net_clear_dns_cache = (int (*)(int))dlsym(h_net, "sceNetClearDnsCache");
-        }
-
-        initialized = 1;
+    void *h_reg = dlopen("libSceRegMgr.sprx", RTLD_LAZY);
+    if (h_reg) {
+        local_dns_ops_cached.reg_get_int = (int (*)(long, int *))dlsym(h_reg, "sceRegMgrGetInt");
+        local_dns_ops_cached.reg_set_int = (int (*)(long, int))dlsym(h_reg, "sceRegMgrSetInt");
+        local_dns_ops_cached.reg_get_str = (int (*)(long, char *, int))dlsym(h_reg, "sceRegMgrGetStr");
+        local_dns_ops_cached.reg_set_str = (int (*)(long, const char *, int))dlsym(h_reg, "sceRegMgrSetStr");
     }
 
-    *ops = cached;
+    void *h_net = dlopen("libSceNet.sprx", RTLD_LAZY);
+    if (h_net) {
+        local_dns_ops_cached.net_init = (int (*)(void))dlsym(h_net, "sceNetInit");
+        local_dns_ops_cached.net_get_dns_info = (int (*)(void *, int))dlsym(h_net, "sceNetGetDnsInfo");
+        local_dns_ops_cached.net_set_dns_info_to_kernel =
+            (int (*)(const void *, int))dlsym(h_net, "sceNetSetDnsInfoToKernel");
+        local_dns_ops_cached.net_clear_dns_cache = (int (*)(int))dlsym(h_net, "sceNetClearDnsCache");
+    }
+}
+
+static void local_dns_resolve_ops(wkal_local_dns_ops_t *ops) {
+    (void)pthread_once(&local_dns_ops_once, local_dns_init_ops_once);
+    *ops = local_dns_ops_cached;
 }
 
 int wkal_local_dns_apply(wkal_local_dns_result_t *out) {

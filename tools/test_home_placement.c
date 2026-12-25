@@ -93,6 +93,12 @@ int main(int argc, char **argv) {
     test_pure_helpers();
 
 #ifndef WKAL_HOME_PLACEMENT_NO_SQLITE
+    if (argc == 4 && strcmp(argv[1], "--expect-db-err") == 0) {
+        int rc = wkal_home_placement_apply_paths(argv[2], argv[3], "WKKS00001", 138, 50);
+        assert(rc == WKAL_HP_ERR_DB);
+        printf("home_placement sqlite error-path test passed.\n");
+        return 0;
+    }
     if (argc == 3) {
         const char *app_db = argv[1];
         const char *info_db = argv[2];

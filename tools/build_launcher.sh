@@ -191,7 +191,7 @@ browser_close.o: browser_close.c browser_close.h
 	\$(CC) \$(CFLAGS) -c -o \$@ browser_close.c
 shellcore_guard.o: shellcore_guard.c shellcore_guard.h
 	\$(CC) \$(CFLAGS) -c -o \$@ shellcore_guard.c
-runner.o: runner.c wkali_profile.h runner_plan.h payload_table.h browser_close.h shellcore_guard.h shellui_hide.h shellui_hide_shared.h \$(PAYLOAD_ASSETS)
+runner.o: runner.c wkali_profile.h runner_plan.h payload_table.h browser_close.h shellcore_guard.h shellui_hide.h shellui_hide_shared.h notify.h \$(PAYLOAD_ASSETS)
 	\$(CC) \$(CFLAGS) -c -o \$@ runner.c
 bootstrap.o: bootstrap.c runner.elf
 	\$(CC) \$(CFLAGS) -c -o \$@ bootstrap.c

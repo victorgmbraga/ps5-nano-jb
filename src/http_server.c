@@ -4,10 +4,13 @@
  * the cache is complete and shuts the server down).
  */
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdatomic.h>
+#include <time.h>
+#include <unistd.h>
 #include <microhttpd.h>
 
 #include "wkali.h"
@@ -42,6 +45,39 @@ atomic_int webkit_data_cleared = 0;
 /* Guard so duplicate /clear-webkit-data requests cannot re-trigger cleanup. */
 static atomic_int webkit_clear_scheduled = 0;
 
+/* Guard so concurrent /install requests execute strictly single-flight. */
+static atomic_int install_in_progress = 0;
+
+/* Monotonic timestamp (ms) of the last HTTP request received by MHD. */
+static atomic_int_fast64_t http_last_activity_ms = 0;
+
+/* Serializes filesystem/SQLite/EUID-sensitive actions between MHD worker
+ * threads (/install) and the main thread (self-heal AppCache cleanup). */
+static pthread_mutex_t action_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+int64_t wkal_monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
+}
+
+int64_t wkal_http_last_activity_ms(void) {
+    return (int64_t)atomic_load(&http_last_activity_ms);
+}
+
+int wkal_install_in_progress(void) {
+    return atomic_load(&install_in_progress) != 0;
+}
+
+void wkal_action_lock(void) {
+    pthread_mutex_lock(&action_mutex);
+}
+
+void wkal_action_unlock(void) {
+    pthread_mutex_unlock(&action_mutex);
+}
+
 /* Wobkot supports PS5 3.00 through 13.60. Read the firmware from the
  * User-Agent, or a ?fw= argument for desktop testing. */
 static int firmware_supported(struct MHD_Connection *conn) {
@@ -73,13 +109,41 @@ static int action_route(const char *url) {
 
 static void write_nano_install_meta(void) {
     char path[256];
-    snprintf(path, sizeof(path), "/user/app/%s/sce_sys/nano_meta.txt", WKAL_TITLE_ID);
-    FILE *f = fopen(path, "wb");
-    if (!f)
+    char tmp_path[272];
+    int n1 = snprintf(path, sizeof(path), "/user/app/%s/sce_sys/nano_meta.txt", WKAL_TITLE_ID);
+    int n2 = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+    if (n1 <= 0 || (size_t)n1 >= sizeof(path) || n2 <= 0 || (size_t)n2 >= sizeof(tmp_path)) {
+        installer_log("[WKALI] Warning: nano_meta.txt path too long.\n");
         return;
-    fprintf(f, "profile=%s\nversion=%s\ntitle_id=%s\napp_name=%s\nrepo=victorgmbraga/ps5-nano-jb\n",
-            WKAL_PROFILE_ID, WKAL_FULL_VERSION, WKAL_TITLE_ID, WKAL_APP_NAME);
-    fclose(f);
+    }
+
+    FILE *f = fopen(tmp_path, "wb");
+    if (!f) {
+        installer_log("[WKALI] Warning: failed to open %s for writing.\n", tmp_path);
+        return;
+    }
+
+    int ok = fprintf(f, "profile=%s\nversion=%s\ntitle_id=%s\napp_name=%s\nrepo=victorgmbraga/ps5-nano-jb\n",
+                     WKAL_PROFILE_ID, WKAL_FULL_VERSION, WKAL_TITLE_ID, WKAL_APP_NAME) > 0;
+    if (ok && fflush(f) != 0)
+        ok = 0;
+    if (ok)
+        (void)fsync(fileno(f));
+    if (fclose(f) != 0)
+        ok = 0;
+
+    if (!ok || rename(tmp_path, path) != 0) {
+        (void)unlink(tmp_path);
+        installer_log("[WKALI] Warning: failed to write %s atomically.\n", path);
+    }
+}
+
+static struct MHD_Response *make_text_response(const char *body) {
+    struct MHD_Response *r = MHD_create_response_from_buffer(
+        strlen(body), (void *)body, MHD_RESPMEM_PERSISTENT);
+    if (r)
+        MHD_add_response_header(r, "Content-Type", "text/plain");
+    return r;
 }
 
 static const FileEntry *registry_lookup(const char *url) {
@@ -96,6 +160,10 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
     (void)cls;
     (void)version;
     (void)upload_data;
+
+    int64_t now_ms = wkal_monotonic_ms();
+    if (now_ms > 0)
+        atomic_store(&http_last_activity_ms, now_ms);
 
     const char *origin = request_origin(conn);
     const char *requested =
@@ -172,81 +240,119 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
     } else if (strcmp(url, ROUTE_INSTALL) == 0) {
         /* Called by the installer page once the AppCache is fully cached. The
          * homescreen app is only installed/updated now — never on startup —
-         * so a shortcut is never created for a partial cache. On failure the
-         * server stays up and the page tells the user to re-run the installer. */
-        int err = installer_install_app_if_needed();
-        if (err == 0) {
+         * so a shortcut is never created for a partial cache. Enforce
+         * single-flight execution and serialize against self-heal cleanup. */
+        if (atomic_load(&install_completed)) {
+            resp = MHD_create_response_from_buffer(2, (void *)"OK",
+                                                   MHD_RESPMEM_PERSISTENT);
+            if (resp)
+                MHD_add_response_header(resp, "Content-Type", "text/plain");
+            http_status = MHD_HTTP_OK;
+        } else if (atomic_exchange(&install_in_progress, 1) != 0) {
+            installer_log("[WKALI] Duplicate /install request rejected while install is in progress.\n");
+            const char *busy = "Install already in progress";
+            resp = MHD_create_response_from_buffer(strlen(busy), (void *)busy,
+                                                   MHD_RESPMEM_PERSISTENT);
+            if (resp)
+                MHD_add_response_header(resp, "Content-Type", "text/plain");
+            http_status = MHD_HTTP_CONFLICT;
+        } else {
+            wkal_action_lock();
+            int err = 0;
+            if (!atomic_load(&install_completed)) {
+                err = installer_install_app_if_needed();
+                if (err == 0) {
 #if (WKAL_DISPLAY_LOCATION > 0 || WKAL_SORT_PRIORITY > 0)
-            int hp_rc = wkal_home_placement_apply(WKAL_TITLE_ID,
-                                                  WKAL_DISPLAY_LOCATION,
-                                                  WKAL_SORT_PRIORITY);
-            if (hp_rc == WKAL_HP_APPLIED) {
-                installer_log("[WKALI] Homescreen placement applied (dispLocation=%d, sortPriority=%d).\n",
-                              WKAL_DISPLAY_LOCATION, WKAL_SORT_PRIORITY);
-            } else if (hp_rc == WKAL_HP_UNCHANGED) {
-                installer_log("[WKALI] Homescreen placement already up to date.\n");
-            } else {
-                installer_log("[WKALI] Warning: homescreen placement update failed (%d); app still installed.\n",
-                              hp_rc);
-            }
+                    int hp_rc = wkal_home_placement_apply(WKAL_TITLE_ID,
+                                                          WKAL_DISPLAY_LOCATION,
+                                                          WKAL_SORT_PRIORITY);
+                    if (hp_rc == WKAL_HP_APPLIED) {
+                        installer_log("[WKALI] Homescreen placement applied (dispLocation=%d, sortPriority=%d).\n",
+                                      WKAL_DISPLAY_LOCATION, WKAL_SORT_PRIORITY);
+                    } else if (hp_rc == WKAL_HP_UNCHANGED) {
+                        installer_log("[WKALI] Homescreen placement already up to date.\n");
+                    } else {
+                        installer_log("[WKALI] Warning: homescreen placement update failed (%d); app still installed.\n",
+                                      hp_rc);
+                    }
 #endif
-            write_nano_install_meta();
+                    write_nano_install_meta();
 #if WKAL_HAS_SHELL_ICON
-            int si_rc = wkal_shell_icon_sync();
-            if (si_rc == WKAL_SHELL_ICON_UPDATED) {
-                installer_log("[WKALI] Synchronized %s homescreen/notification icon.\n",
-                              WKAL_SHELL_ICON_TITLE_ID);
-            } else if (si_rc == WKAL_SHELL_ICON_UNCHANGED) {
-                installer_log("[WKALI] %s icon already up to date (or not yet installed).\n",
-                              WKAL_SHELL_ICON_TITLE_ID);
-            } else {
-                installer_log("[WKALI] Warning: failed to sync %s icon (%d); app still installed.\n",
-                              WKAL_SHELL_ICON_TITLE_ID, si_rc);
-            }
+                    int si_rc = wkal_shell_icon_sync();
+                    if (si_rc == WKAL_SHELL_ICON_UPDATED) {
+                        installer_log("[WKALI] Synchronized %s homescreen/notification icon.\n",
+                                      WKAL_SHELL_ICON_TITLE_ID);
+                    } else if (si_rc == WKAL_SHELL_ICON_UNCHANGED) {
+                        installer_log("[WKALI] %s icon already up to date (or not yet installed).\n",
+                                      WKAL_SHELL_ICON_TITLE_ID);
+                    } else {
+                        installer_log("[WKALI] Warning: failed to sync %s icon (%d); app still installed.\n",
+                                      WKAL_SHELL_ICON_TITLE_ID, si_rc);
+                    }
 #endif
 #if WKAL_CONFIGURE_LOCAL_DNS
-            wkal_local_dns_result_t dns_res;
-            int dns_rc = wkal_local_dns_apply(&dns_res);
-            if (dns_rc == WKAL_LOCAL_DNS_APPLIED) {
-                installer_log("[WKALI] Configured PS5 DNS to 127.0.0.1 (slot=%d, reg=%d, kern=%d).\n",
-                              dns_res.slot, dns_res.regmgr_status, dns_res.kernel_status);
-            } else if (dns_rc == WKAL_LOCAL_DNS_UNCHANGED) {
-                installer_log("[WKALI] PS5 DNS already set to 127.0.0.1 (slot=%d).\n", dns_res.slot);
-            } else {
-                installer_log("[WKALI] Warning: local DNS update returned %d (slot=%d, reg_err=0x%x, kern_err=0x%x).\n",
-                              dns_rc, dns_res.slot,
-                              (unsigned)dns_res.regmgr_err, (unsigned)dns_res.kernel_err);
-            }
+                    wkal_local_dns_result_t dns_res;
+                    int dns_rc = wkal_local_dns_apply(&dns_res);
+                    if (dns_rc == WKAL_LOCAL_DNS_APPLIED) {
+                        installer_log("[WKALI] Configured PS5 DNS to 127.0.0.1 (slot=%d, reg=%d, kern=%d).\n",
+                                      dns_res.slot, dns_res.regmgr_status, dns_res.kernel_status);
+                    } else if (dns_rc == WKAL_LOCAL_DNS_UNCHANGED) {
+                        installer_log("[WKALI] PS5 DNS already set to 127.0.0.1 (slot=%d).\n", dns_res.slot);
+                    } else {
+                        installer_log("[WKALI] Warning: local DNS update returned %d (slot=%d, reg_err=0x%x, kern_err=0x%x).\n",
+                                      dns_rc, dns_res.slot,
+                                      (unsigned)dns_res.regmgr_err, (unsigned)dns_res.kernel_err);
+                    }
 #endif
-            installer_log("[WKALI] App installed. Stopping server...\n");
-            resp = MHD_create_response_from_buffer(strlen("OK"), (void *)"OK",
-                                                   MHD_RESPMEM_PERSISTENT);
-            MHD_add_response_header(resp, "Content-Type", "text/plain");
-            http_status = MHD_HTTP_OK;
-            atomic_store(&install_completed, 1);
-            atomic_store(&http_keep_running, 0);
-        } else {
-            installer_log("[WKALI] App install failed (%d). Staying up.\n", err);
-            const char *fail = "Install failed";
-            resp = MHD_create_response_from_buffer(strlen(fail), (void *)fail,
-                                                   MHD_RESPMEM_PERSISTENT);
-            MHD_add_response_header(resp, "Content-Type", "text/plain");
-            http_status = MHD_HTTP_INTERNAL_SERVER_ERROR;
+                    installer_log("[WKALI] App installed. Stopping server...\n");
+                    atomic_store(&install_completed, 1);
+                    atomic_store(&http_keep_running, 0);
+                } else {
+                    installer_log("[WKALI] App install failed (%d). Staying up.\n", err);
+                }
+            }
+            wkal_action_unlock();
+            atomic_store(&install_in_progress, 0);
+
+            if (err == 0) {
+                resp = MHD_create_response_from_buffer(2, (void *)"OK",
+                                                       MHD_RESPMEM_PERSISTENT);
+                if (resp)
+                    MHD_add_response_header(resp, "Content-Type", "text/plain");
+                http_status = MHD_HTTP_OK;
+            } else {
+                const char *fail = "Install failed";
+                resp = MHD_create_response_from_buffer(strlen(fail), (void *)fail,
+                                                       MHD_RESPMEM_PERSISTENT);
+                if (resp)
+                    MHD_add_response_header(resp, "Content-Type", "text/plain");
+                http_status = MHD_HTTP_INTERNAL_SERVER_ERROR;
+            }
         }
     } else if (strcmp(url, ROUTE_EXIT) == 0) {
         installer_log("[WKALI] Exit requested by client. Stopping server...\n");
         resp = MHD_create_response_from_buffer(2, (void *)"OK",
                                                MHD_RESPMEM_PERSISTENT);
-        MHD_add_response_header(resp, "Content-Type", "text/plain");
+        if (resp)
+            MHD_add_response_header(resp, "Content-Type", "text/plain");
         http_status = MHD_HTTP_OK;
         atomic_store(&http_keep_running, 0);
     } else if (strcmp(url, ROUTE_CLEAR_WEBKIT_DATA) == 0) {
-        if (atomic_exchange(&webkit_clear_scheduled, 1) == 0) {
+        if (atomic_load(&install_completed)) {
+            installer_log("[WKALI] Origin cache clear ignored after install completion.\n");
+            const char *done = "Install already completed";
+            resp = MHD_create_response_from_buffer(strlen(done), (void *)done,
+                                                   MHD_RESPMEM_PERSISTENT);
+            if (resp)
+                MHD_add_response_header(resp, "Content-Type", "text/plain");
+            http_status = MHD_HTTP_CONFLICT;
+        } else if (atomic_exchange(&webkit_clear_scheduled, 1) == 0) {
             installer_log("[WKALI] Origin cache clear requested for port %d. Scheduling browser close and retry.\n",
                           WKALI_PORT);
             resp = MHD_create_response_from_buffer(2, (void *)"OK",
                                                    MHD_RESPMEM_PERSISTENT);
-            MHD_add_response_header(resp, "Content-Type", "text/plain");
+            if (resp)
+                MHD_add_response_header(resp, "Content-Type", "text/plain");
             http_status = MHD_HTTP_OK;
             atomic_store(&webkit_data_cleared, 1);
         } else {
@@ -254,7 +360,8 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
             const char *fail = "Clear already requested";
             resp = MHD_create_response_from_buffer(strlen(fail), (void *)fail,
                                                    MHD_RESPMEM_PERSISTENT);
-            MHD_add_response_header(resp, "Content-Type", "text/plain");
+            if (resp)
+                MHD_add_response_header(resp, "Content-Type", "text/plain");
             http_status = MHD_HTTP_CONFLICT;
         }
     } else {
@@ -273,11 +380,9 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                  * into a fresh heap buffer; MHD frees it with MUST_FREE. */
                 decompressed = malloc(entry->orig_size + 1);
                 if (!decompressed) {
-                    const char *oom = "503 Out of Memory\n";
-                    resp = MHD_create_response_from_buffer(strlen(oom),
-                                                           (void *)oom,
-                                                           MHD_RESPMEM_PERSISTENT);
-                    MHD_add_response_header(resp, "Content-Type", "text/plain");
+                    resp = make_text_response("503 Out of Memory\n");
+                    if (!resp)
+                        return MHD_NO;
                     http_status = MHD_HTTP_SERVICE_UNAVAILABLE;
                     add_cors_headers(resp, origin);
                     enum MHD_Result ret = MHD_queue_response(conn, http_status, resp);
@@ -287,13 +392,13 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                 unsigned long destlen = entry->orig_size;
                 unsigned long sourcelen = entry->size;
                 int err = puff(decompressed, &destlen, entry->data, &sourcelen);
-                if (err != 0) {
+                if (err != 0 || destlen != entry->orig_size) {
+                    installer_log("[HTTP] Inflate failed for %s (err=%d, got=%lu, exp=%u)\n",
+                                  url, err, destlen, entry->orig_size);
                     free(decompressed);
-                    const char *bad = "500 Inflate Error\n";
-                    resp = MHD_create_response_from_buffer(strlen(bad),
-                                                           (void *)bad,
-                                                           MHD_RESPMEM_PERSISTENT);
-                    MHD_add_response_header(resp, "Content-Type", "text/plain");
+                    resp = make_text_response("500 Inflate Error\n");
+                    if (!resp)
+                        return MHD_NO;
                     http_status = MHD_HTTP_INTERNAL_SERVER_ERROR;
                     add_cors_headers(resp, origin);
                     enum MHD_Result ret = MHD_queue_response(conn, http_status, resp);
@@ -329,6 +434,10 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
 
             resp = MHD_create_response_from_buffer(payload_size, payload,
                                                    mem_mode);
+            if (!resp) {
+                if (mem_mode == MHD_RESPMEM_MUST_FREE) free(payload);
+                return MHD_NO;
+            }
             MHD_add_response_header(resp, "Content-Type", entry->content_type);
             if (strcmp(url, ROUTE_CACHE_MANIFEST) == 0 ||
                 strstr(entry->content_type, "text/html") != NULL) {
@@ -336,11 +445,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                                         "no-cache, must-revalidate");
             }
         } else {
-            const char *not_found = "404 Not Found\n";
-            resp = MHD_create_response_from_buffer(strlen(not_found),
-                                                   (void *)not_found,
-                                                   MHD_RESPMEM_PERSISTENT);
-            MHD_add_response_header(resp, "Content-Type", "text/plain");
+            resp = make_text_response("404 Not Found\n");
             http_status = MHD_HTTP_NOT_FOUND;
         }
     }

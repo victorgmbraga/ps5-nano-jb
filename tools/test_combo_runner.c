@@ -345,12 +345,65 @@ static void test_optional_failure_and_corrupt_inflate(void) {
   assert(g_state.spawn_count == 0);
 }
 
+static void test_execute_ex_reports_failed_name_and_verify_without_retry(void) {
+  reset_state();
+  g_state.alive_results[0] = 1; /* kstuff stays up */
+  g_state.alive_results[1] = 0; /* ShadowMountPlus dies during verify_ms (no retry) */
+  g_state.alive_limit = 2;
+
+  const wkal_payload_asset_t plan[3] = {
+      {
+          .name = "kstuff-ng",
+          .process_name = "kstuff.elf",
+          .data = fixture_kstuff_deflate,
+          .stored_size = sizeof(fixture_kstuff_deflate),
+          .orig_size = FIXTURE_KSTUFF_ORIG_SIZE,
+          .compressed = 1,
+          .deduplicate = 1,
+          .retry_on_early_exit = 1,
+          .verify_ms = 1500,
+          .delay_after_ms = 500,
+          .required = 1,
+      },
+      {
+          .name = "ShadowMountPlus",
+          .process_name = "shadowmountplus.elf",
+          .data = fixture_sm_deflate,
+          .stored_size = sizeof(fixture_sm_deflate),
+          .orig_size = FIXTURE_SM_ORIG_SIZE,
+          .compressed = 1,
+          .deduplicate = 1,
+          .retry_on_early_exit = 0,
+          .verify_ms = 1000,
+          .delay_after_ms = 500,
+          .required = 1,
+      },
+      {
+          .name = "nanoDNS",
+          .process_name = "nanodns.elf",
+          .data = fixture_dns_raw,
+          .stored_size = sizeof(fixture_dns_raw),
+          .orig_size = sizeof(fixture_dns_raw),
+          .compressed = 0,
+          .deduplicate = 1,
+          .required = 1,
+      },
+  };
+
+  const char *failed_name = NULL;
+  int ok = wkal_runner_execute_ex(plan, 3, &mock_ops, &failed_name);
+  assert(ok == 0);
+  assert(failed_name != NULL && strcmp(failed_name, "ShadowMountPlus") == 0);
+  assert(g_state.spawn_count == 2); /* no retry, nanoDNS never launched */
+}
+
 int main(void) {
   test_three_payload_compressed_combo();
   test_dedup_skips_running_without_delay();
   test_early_exit_retry_succeeds_then_continues();
   test_required_failure_aborts_dependents();
   test_optional_failure_and_corrupt_inflate();
+  test_execute_ex_reports_failed_name_and_verify_without_retry();
   puts("combo_runner host unit tests passed.");
   return 0;
 }

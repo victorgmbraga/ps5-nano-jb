@@ -31,6 +31,15 @@ int wkal_companion_should_install(const char *apps_root,
                                   const char *expected_repo,
                                   const char *bundled_tag);
 
+/* Verify that <apps_root>/<title_id> is genuinely installed and up to date
+ * (non-empty param.json AND nano_meta.txt matching profile/repo/version).
+ * Returns 1 if verified, 0 otherwise. */
+int wkal_companion_verify_installed(const char *apps_root,
+                                    const char *title_id,
+                                    const char *expected_profile,
+                                    const char *expected_repo,
+                                    const char *bundled_tag);
+
 #ifndef WKAL_COMPANION_HOST_TEST
 /* Run the embedded companion installer ELF on PS5 if needed.
  * Returns WKAL_COMPANION_INSTALLED, WKAL_COMPANION_SKIPPED, or WKAL_COMPANION_FAILED. */

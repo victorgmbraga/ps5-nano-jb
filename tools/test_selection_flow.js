@@ -16,7 +16,7 @@ function loadRunner(options = {}) {
     document: { title: '' },
     setTimeout: () => { timeoutScheduled++; },
     close: () => { closeCalls++; },
-    WKAL_DISABLE_AUTORUN: true,
+    WKAL_DISABLE_AUTORUN: options.autorun ? false : true,
     WKAL_PAGE: options.page || { appName: 'kstuff-ng', payloadName: 'kstuff-ng', version: '0.9.1-test' },
     wobkot: options.noWobkot ? undefined : {
       initialize: async () => {
@@ -89,6 +89,14 @@ function loadRunner(options = {}) {
     const env = loadRunner({ noWobkot: true });
     await assert.rejects(env.run(), /unavailable/);
     assert.equal(env.counts().closeCalls, 0);
+  }
+
+  // Flow E: Autorun failure closes the blank browser instead of leaving it stuck.
+  {
+    const env = loadRunner({ autorun: true, relapseFails: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(env.counts().relapseCalls, 1);
+    assert.equal(env.counts().closeCalls, 1, 'Autorun catch must close browser on unhandled failure');
   }
 
   // Modular AppCache build architecture:

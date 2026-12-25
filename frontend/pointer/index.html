@@ -2,12 +2,24 @@
 <html lang="en">
 <meta charset="utf-8">
 <title>[[APP_NAME_PLACEHOLDER]] v[[VERSION_PLACEHOLDER]] (built [[BUILD_TIME_PLACEHOLDER]])</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #000; color: #ddd; font-family: sans-serif; overflow: hidden; }
+  #status { margin: 0; padding: 24px; font-size: 18px; line-height: 1.4; }
+</style>
 <body style="margin:0;background:#000;overflow:hidden">
 <p id="status" hidden></p>
 <script>
 (function () {
   var version = '[[VERSION_PLACEHOLDER]]';
   var base = '/app/' + version + '/';
+
+  function showError(msg) {
+    var el = document.getElementById('status');
+    if (el) {
+      el.textContent = msg;
+      el.hidden = false;
+    }
+  }
 
   var match = /PlayStation 5\/(\d+\.\d+)/.exec(navigator.userAgent);
   var params = typeof location !== 'undefined' && location.search ? new URLSearchParams(location.search) : null;
@@ -18,17 +30,20 @@
   var fw = match ? parseFloat(match[1]) : 0;
 
   if (match && (fw < 3.00 || fw > 13.60)) {
-    document.getElementById('status').textContent = 'Unsupported firmware ' + match[1] + '.';
+    showError('Unsupported firmware ' + match[1] + '.');
     return;
   }
 
-  fetch(base + '__complete__').then(function (r) { return r.text(); }).then(function (marker) {
+  fetch(base + '__complete__').then(function (r) {
+    if (r.ok === false) throw new Error('Cache incomplete');
+    return r.text();
+  }).then(function (marker) {
     if (marker.trim() !== version) throw new Error('Cache incomplete');
     var target = base + 'index.html';
     if (fwArg) target += '?fw=' + encodeURIComponent(fwArg);
     location.replace(target);
   }).catch(function () {
-    document.getElementById('status').textContent = 'Cache incomplete. Run the installer again.';
+    showError('Cache incomplete. Run the installer again.');
   });
 })();
 </script>

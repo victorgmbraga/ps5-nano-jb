@@ -33,7 +33,7 @@ def ensure_sqlite(compiler, tmpdir):
             compiler,
             "-O1",
             "-I" + SQLITE_DIR,
-            "-DSQLITE_THREADSAFE=0",
+            "-DSQLITE_THREADSAFE=1",
             "-DSQLITE_OMIT_LOAD_EXTENSION=1",
             "-DSQLITE_ENABLE_JSON1=1",
             "-c",

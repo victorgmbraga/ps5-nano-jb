@@ -101,6 +101,34 @@ static void test_should_install_policy(const char *tmpdir) {
     assert(wkal_companion_should_install(
                apps_root, "BAD", "nano-store",
                "victorgmbraga/ps5-nano-store", "v2") == 0);
+
+    /* 8. Post-install verification rejects stale/legacy upgrades and empty param.json. */
+    assert(wkal_companion_verify_installed(
+               apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v2") == 1);
+    assert(wkal_companion_verify_installed(
+               apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v5") == 1);
+    assert(wkal_companion_verify_installed(
+               apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v6") == 0);
+
+    /* Stale v1 metadata with pre-existing param.json must fail verification. */
+    write_file(meta,
+               "profile=nano-store\nversion=1\ntitle_id=WKMG00001\n"
+               "app_name=Nano Store\nrepo=victorgmbraga/ps5-nano-store\n");
+    assert(wkal_companion_verify_installed(
+               apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v2") == 0);
+
+    /* 0-byte param.json must fail verification even if nano_meta.txt matches. */
+    write_file(meta,
+               "profile=nano-store\nversion=2\ntitle_id=WKMG00001\n"
+               "app_name=Nano Store\nrepo=victorgmbraga/ps5-nano-store\n");
+    write_file(param, "");
+    assert(wkal_companion_verify_installed(
+               apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v2") == 0);
 }
 
 int main(int argc, char **argv) {

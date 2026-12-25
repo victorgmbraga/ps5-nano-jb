@@ -49,6 +49,8 @@
         "notify_icon_path": "/user/data/shadowmount/smp_icon.png"
       },
       "deduplicate": true,
+      "retry_on_early_exit": true,
+      "verify_ms": 1000,
       "delay_after_ms": 500,
       "required": true
     },
@@ -60,6 +62,8 @@
       "asset": "nanodns.elf",
       "sha256": "fea649cea7546eab716b571226fb3f7038f60087cf1fca24c33aa843c4761ab1",
       "deduplicate": true,
+      "retry_on_early_exit": true,
+      "verify_ms": 1000,
       "required": true
     }
   ]

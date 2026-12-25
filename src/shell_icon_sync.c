@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "shell_icon_sync.h"
 
@@ -49,13 +50,28 @@ static int file_differs(const char *path, const uint8_t *expected, size_t size) 
 }
 
 static int write_bytes(const char *path, const uint8_t *data, size_t size) {
-    FILE *f = fopen(path, "wb");
+    char tmp_path[384];
+    int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+    if (n <= 0 || (size_t)n >= sizeof(tmp_path))
+        return -1;
+
+    FILE *f = fopen(tmp_path, "wb");
     if (!f)
         return -1;
     size_t written = fwrite(data, 1, size, f);
     int io_err = ferror(f);
-    if (fclose(f) != 0 || io_err || written != size)
+    if (!io_err && written == size && fflush(f) != 0)
+        io_err = 1;
+    if (!io_err && written == size)
+        (void)fsync(fileno(f));
+    if (fclose(f) != 0 || io_err || written != size) {
+        (void)unlink(tmp_path);
         return -1;
+    }
+    if (rename(tmp_path, path) != 0) {
+        (void)unlink(tmp_path);
+        return -1;
+    }
     return 0;
 }
 

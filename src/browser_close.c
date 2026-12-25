@@ -7,6 +7,7 @@
  * browser cleanly (same mechanism used by ps5-unified-autoloader / etaHEN).
  */
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,21 +44,63 @@ typedef struct {
 typedef int (*shell_ui_init_fn)(void);
 typedef int (*shell_ui_launch_uri_fn)(const char *, SceShellUIUtilLaunchByUriParam *);
 
-int wkal_browser_is_running(void) {
+#define WKAL_BROWSER_SYSCTL_MAX_CAP (32u * 1024u * 1024u)
+
+static uint8_t *browser_sysctl_procs(size_t *out_sz) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
-    size_t buf_size = 0;
+    *out_sz = 0;
 
-    if (sysctl(mib, 4, NULL, &buf_size, NULL, 0) != 0 || buf_size == 0)
-        return 0;
+    size_t cap = 0;
+    for (int attempt = 0; attempt < 6; attempt++) {
+        if (cap == 0) {
+            size_t probe = 0;
+            if (sysctl(mib, 4, NULL, &probe, NULL, 0) != 0 || probe == 0) {
+                if (errno == EINTR)
+                    continue;
+                return NULL;
+            }
+            if (probe > WKAL_BROWSER_SYSCTL_MAX_CAP)
+                return NULL;
+            size_t extra = (probe / 2u) + 65536u;
+            cap = (extra > WKAL_BROWSER_SYSCTL_MAX_CAP - probe)
+                      ? WKAL_BROWSER_SYSCTL_MAX_CAP
+                      : (probe + extra);
+        }
 
-    uint8_t *buf = malloc(buf_size);
-    if (!buf)
-        return 0;
+        uint8_t *buf = malloc(cap);
+        if (!buf)
+            return NULL;
 
-    if (sysctl(mib, 4, buf, &buf_size, NULL, 0) != 0) {
+        size_t got = cap;
+        if (sysctl(mib, 4, buf, &got, NULL, 0) == 0) {
+            *out_sz = got;
+            return buf;
+        }
+
+        int err = errno;
         free(buf);
-        return 0;
+        if (err == ENOMEM) {
+            if (cap >= WKAL_BROWSER_SYSCTL_MAX_CAP)
+                return NULL;
+            size_t bump = (cap / 2u) + 65536u;
+            cap = (bump > WKAL_BROWSER_SYSCTL_MAX_CAP - cap)
+                      ? WKAL_BROWSER_SYSCTL_MAX_CAP
+                      : (cap + bump);
+            continue;
+        }
+        if (err == EINTR)
+            continue;
+        return NULL;
     }
+
+    return NULL;
+}
+
+int wkal_browser_is_running(void) {
+    size_t buf_size = 0;
+    uint8_t *buf = browser_sysctl_procs(&buf_size);
+    if (!buf)
+        return -1;
 
     int running = 0;
     uint8_t *ptr = buf;
@@ -81,7 +124,7 @@ int wkal_browser_is_running(void) {
 }
 
 int wkal_close_browser(void) {
-    if (!wkal_browser_is_running())
+    if (wkal_browser_is_running() == 0)
         return 0;
 
     int user_prio = 256;
@@ -125,7 +168,7 @@ int wkal_close_browser(void) {
 int wkal_wait_browser_closed(unsigned int timeout_ms) {
     unsigned int elapsed = 0;
 
-    while (wkal_browser_is_running()) {
+    while (wkal_browser_is_running() != 0) {
         if (elapsed >= timeout_ms)
             return 0;
         unsigned int step = timeout_ms - elapsed;

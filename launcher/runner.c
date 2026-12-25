@@ -33,6 +33,10 @@
 #define WKAL_PAYLOAD_COUNT 1
 #endif
 
+#ifndef WKAL_APP_NAME
+#define WKAL_APP_NAME "Nano JB"
+#endif
+
 #ifndef WKAL_TITLE_ID
 #define WKAL_TITLE_ID "WKKS00001"
 #endif
@@ -45,6 +49,7 @@
 #include "browser_close.h"
 #include "elfldr.h"
 #include "log.h"
+#include "notify.h"
 #include "runner_plan.h"
 #include "shellcore_guard.h"
 #if WKAL_HIDE_AFTER_LAUNCH
@@ -119,7 +124,11 @@ static void wait_for_browser_settle(void) {
      * CPU-set transitions (ExpandCpuSetMode) before kstuff-ng runs its setup
      * and 4 MiB M_NOWAIT allocations at core_main.c:125. Wait 4.0 s after exit
      * (or 2.0 s if WebKit stayed suspended after max_polls). */
-    ps5_sleep_ms(browser_exited ? 4000u : 2000u);
+    unsigned int settle_ms = browser_exited ? 4000u : 2000u;
+    LOG_PUTS(browser_exited
+                 ? "runner: SceNKWebProcess exited; settling 4000 ms"
+                 : "runner: SceNKWebProcess still present after poll; settling 2000 ms");
+    ps5_sleep_ms(settle_ms);
   }
 }
 
@@ -151,9 +160,16 @@ int main(void) {
 
   wait_for_browser_settle();
 
-  int payload_ok = wkal_runner_execute(wkal_runner_payloads,
-                                       WKAL_RUNNER_PAYLOAD_COUNT,
-                                       &ps5_runner_ops);
+  const char *failed_name = NULL;
+  int payload_ok = wkal_runner_execute_ex(wkal_runner_payloads,
+                                          WKAL_RUNNER_PAYLOAD_COUNT,
+                                          &ps5_runner_ops,
+                                          &failed_name);
+
+  if (!payload_ok) {
+    notify("%s: %s failed to start",
+           WKAL_APP_NAME, failed_name ? failed_name : "payload");
+  }
 
 #if WKAL_HIDE_AFTER_LAUNCH
   /* Hide the shortcut strictly in SceShellUI RAM only after every required

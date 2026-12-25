@@ -57,7 +57,9 @@ def main():
         default["payloads"][1]["repo"] == "drakmor/ShadowMountPlus"
         and default["payloads"][1]["asset"] == "ShadowMountPlus_1.17beta13b.zip"
         and default["payloads"][1]["archive_member"] == "shadowmountplus.elf"
-        and os.path.basename(default["payloads"][1]["dest"]) == "shadowmountplus.elf",
+        and os.path.basename(default["payloads"][1]["dest"]) == "shadowmountplus.elf"
+        and default["payloads"][1]["retry_on_early_exit"] is True
+        and default["payloads"][1]["verify_ms"] == 1000,
         "unexpected ShadowMountPlus step in nano-jb",
     )
     si = default.get("shell_icon")
@@ -71,8 +73,13 @@ def main():
         si["notify_icon_path"] == "/user/data/shadowmount/smp_icon.png",
         f"unexpected shell_icon notify_icon_path: {si['notify_icon_path']}",
     )
-    require(default["payloads"][2]["repo"] == "drakmor/nanoDNS" and default["payloads"][2]["asset"] == "nanodns.elf",
-            "unexpected nanoDNS step in nano-jb")
+    require(
+        default["payloads"][2]["repo"] == "drakmor/nanoDNS"
+        and default["payloads"][2]["asset"] == "nanodns.elf"
+        and default["payloads"][2]["retry_on_early_exit"] is True
+        and default["payloads"][2]["verify_ms"] == 1000,
+        "unexpected nanoDNS step in nano-jb",
+    )
 
     comp = default.get("companion_installer")
     require(comp is not None, "nano-jb must configure companion_installer for Nano Store")

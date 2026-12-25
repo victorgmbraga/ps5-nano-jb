@@ -40,3 +40,10 @@ int wkal_runner_all_running(const wkal_payload_asset_t *payloads,
 int wkal_runner_execute(const wkal_payload_asset_t *payloads,
                         size_t count,
                         const wkal_runner_ops_t *ops);
+
+/* Variant of wkal_runner_execute() that also reports the label of the first
+ * failing required payload via out_failed_name (if non-NULL). */
+int wkal_runner_execute_ex(const wkal_payload_asset_t *payloads,
+                           size_t count,
+                           const wkal_runner_ops_t *ops,
+                           const char **out_failed_name);
