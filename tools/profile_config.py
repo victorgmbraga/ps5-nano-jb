@@ -42,10 +42,12 @@ MAX_COMBO_PAYLOADS = 8
 RESERVED_UPSTREAM_TITLE_IDS = {
     "WKAL00001": "upstream ps5-webkit-autoloader",
     "WKRL00001": "ps5-webkit-remote-loader",
+    "WKMG00001": "PS5 Nano Store (victorgmbraga/ps5-nano-store)",
 }
 RESERVED_UPSTREAM_PORTS = {
     18181: "upstream ps5-webkit-autoloader",
     18180: "ps5-webkit-remote-loader",
+    18199: "PS5 Nano Store HTTP server",
 }
 
 RE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -312,9 +314,20 @@ def _normalize_payload(raw_payload, idx, profile_id, app_name, deps_dir, base_di
             )
         if not RE_REPO.match(payload_repo):
             raise ProfileError(f"Invalid {label}.repo {payload_repo!r}; expected 'owner/repo'")
-        if RE_CONTROL.search(payload_tag) or " " in payload_tag:
+        if (
+            RE_CONTROL.search(payload_tag)
+            or any(ch in payload_tag for ch in (" ", "/", "\\", "?", "#"))
+            or ".." in payload_tag
+        ):
             raise ProfileError(f"Invalid {label}.tag {payload_tag!r}")
-        if not payload_asset or "/" in payload_asset or "\\" in payload_asset or payload_asset in (".", ".."):
+        if (
+            not payload_asset
+            or "/" in payload_asset
+            or "\\" in payload_asset
+            or ".." in payload_asset
+            or payload_asset in (".", "..")
+            or RE_CONTROL.search(payload_asset)
+        ):
             raise ProfileError(f"Invalid {label}.asset {payload_asset!r}")
         if archive_member:
             if not payload_asset.lower().endswith(".zip"):
@@ -348,6 +361,10 @@ def _normalize_payload(raw_payload, idx, profile_id, app_name, deps_dir, base_di
         if not RE_TITLE_ID.match(si_tid):
             raise ProfileError(
                 f"Invalid {label}.shell_icon.title_id {si_tid!r}; expected 9 uppercase alphanumeric chars"
+            )
+        if si_tid.startswith("NPXS"):
+            raise ProfileError(
+                f"Profile {profile_id!r} {label}.shell_icon cannot target PS5 system title {si_tid}"
             )
         si_icon_rel = str(raw_si.get("icon") or "").strip()
         if not si_icon_rel:
@@ -445,6 +462,8 @@ def load_profile(profile_spec=None, env=None):
     title_id = str(env.get("TITLE_ID") or raw.get("title_id", "")).strip()
     if not RE_TITLE_ID.match(title_id):
         raise ProfileError(f"Invalid title_id {title_id!r}; expected 9 uppercase alphanumeric chars (e.g. WKKS00001)")
+    if title_id.startswith("NPXS"):
+        raise ProfileError(f"Profile {profile_id!r} cannot use system title_id {title_id}")
 
     port_raw = env.get("WKALI_PORT") if env.get("WKALI_PORT") not in (None, "") else raw.get("port")
     try:
@@ -593,7 +612,11 @@ def load_profile(profile_spec=None, env=None):
             raise ProfileError(
                 f"Profile {profile_id!r} companion_installer.title_id cannot equal shell_icon.title_id"
             )
-        if comp_tid in RESERVED_UPSTREAM_TITLE_IDS:
+        if comp_tid.startswith("NPXS"):
+            raise ProfileError(
+                f"Profile {profile_id!r} companion_installer.title_id cannot target PS5 system title {comp_tid}"
+            )
+        if comp_tid in ("WKAL00001", "WKRL00001"):
             raise ProfileError(f"Profile {profile_id!r} companion_installer.title_id collides with reserved {comp_tid}")
         comp_thread = str(raw_comp.get("thread_name", "")).strip()
         if not RE_THREAD_NAME.match(comp_thread):
@@ -621,9 +644,19 @@ def load_profile(profile_spec=None, env=None):
                 )
             if not RE_REPO.match(comp_repo):
                 raise ProfileError(f"Invalid companion_installer.repo {comp_repo!r}")
-            if RE_CONTROL.search(comp_tag) or " " in comp_tag:
+            if (
+                RE_CONTROL.search(comp_tag)
+                or any(ch in comp_tag for ch in (" ", "/", "\\", "?", "#"))
+                or ".." in comp_tag
+            ):
                 raise ProfileError(f"Invalid companion_installer.tag {comp_tag!r}")
-            if "/" in comp_asset or "\\" in comp_asset or comp_asset in (".", ".."):
+            if (
+                "/" in comp_asset
+                or "\\" in comp_asset
+                or ".." in comp_asset
+                or comp_asset in (".", "..")
+                or RE_CONTROL.search(comp_asset)
+            ):
                 raise ProfileError(f"Invalid companion_installer.asset {comp_asset!r}")
             comp_source = "github"
             comp_dest = os.path.join(deps_dir, comp_asset)

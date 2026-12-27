@@ -43,6 +43,45 @@ static void ps5_log_msg(const char *msg) {
   }
 }
 
+static int ps5_should_stop(void) {
+  return g_stop != 0;
+}
+
+/* Upstream elfldr_spawn()/selfldr_spawn() call rfork_thread(RFMEM) followed by
+ * kevent()/waitpid() and free(stack) on error. If a caught signal interrupts
+ * kevent()/waitpid() with EINTR, freeing stack while the RFMEM child is still
+ * running causes a stack UAF. Temporarily switching SIGTERM/SIGINT to SIG_DFL
+ * (never SIG_BLOCK or SIG_IGN, which execve() would pass on to the child!)
+ * prevents EINTR without altering the spawned payload's signal disposition. */
+static void enter_spawn_signal_section(struct sigaction *old_term,
+                                       struct sigaction *old_int) {
+  struct sigaction dfl;
+  memset(&dfl, 0, sizeof(dfl));
+  dfl.sa_handler = SIG_DFL;
+  sigemptyset(&dfl.sa_mask);
+  (void)sigaction(SIGTERM, &dfl, old_term);
+  (void)sigaction(SIGINT, &dfl, old_int);
+}
+
+static void leave_spawn_signal_section(const struct sigaction *old_term,
+                                       const struct sigaction *old_int) {
+  (void)sigaction(SIGTERM, old_term, NULL);
+  (void)sigaction(SIGINT, old_int, NULL);
+}
+
+static pid_t ps5_spawn_elf(int stdio_fd, char *const argv[],
+                           const uint8_t *elf, size_t elf_size) {
+  struct sigaction old_term, old_int;
+  enter_spawn_signal_section(&old_term, &old_int);
+  if (g_stop) {
+    leave_spawn_signal_section(&old_term, &old_int);
+    return -1;
+  }
+  pid_t pid = elfldr_spawn(stdio_fd, argv, elf, elf_size);
+  leave_spawn_signal_section(&old_term, &old_int);
+  return pid;
+}
+
 /* Upstream selfldr_spawn() unconditionally calls rdup(ppid, stdio_fd), which
  * fails if stdio_fd < 0 (pipe=0). Substitute /dev/null cleanly when pipe=0. */
 static pid_t ps5_spawn_self(int stdio_fd, char *const argv[],
@@ -63,7 +102,14 @@ static pid_t ps5_spawn_self(int stdio_fd, char *const argv[],
     use_fd = devnull;
   }
 
-  pid_t pid = selfldr_spawn(use_fd, argv, self, self_size);
+  struct sigaction old_term, old_int;
+  enter_spawn_signal_section(&old_term, &old_int);
+  pid_t pid = -1;
+  if (!g_stop) {
+    pid = selfldr_spawn(use_fd, argv, self, self_size);
+  }
+  leave_spawn_signal_section(&old_term, &old_int);
+
   if (devnull >= 0) {
     close(devnull);
   }
@@ -72,9 +118,10 @@ static pid_t ps5_spawn_self(int stdio_fd, char *const argv[],
 
 static const wkal_elfldr_ops_t ps5_elfldr_ops = {
     .sanity_check = elfldr_sanity_check,
-    .spawn_elf = elfldr_spawn,
+    .spawn_elf = ps5_spawn_elf,
     .spawn_self = ps5_spawn_self,
     .log_msg = ps5_log_msg,
+    .should_stop = ps5_should_stop,
 };
 
 static int enable_debug_mode(void) {
@@ -174,18 +221,25 @@ static int serve_loopback(uint16_t port) {
 
   wkal_elfldr_init_loopback_addr(&srvaddr, port);
   int bound = 0;
+  int last_errno = EADDRINUSE;
   for (int attempt = 0; attempt < 8 && !g_stop; attempt++) {
     if (bind(srvfd, (struct sockaddr *)&srvaddr, sizeof(srvaddr)) == 0) {
       bound = 1;
       break;
     }
-    if (errno != EADDRINUSE) {
+    last_errno = errno;
+    if (last_errno != EADDRINUSE) {
       break;
     }
-    usleep(250000);
+    if (attempt + 1 < 8) {
+      usleep(250000);
+    }
   }
   if (!bound) {
-    LOG_PERROR("bind(127.0.0.1:9021)");
+    if (!g_stop) {
+      errno = last_errno;
+      LOG_PERROR("bind(127.0.0.1:9021)");
+    }
     close(srvfd);
     return -1;
   }

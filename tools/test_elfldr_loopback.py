@@ -25,6 +25,7 @@ def main():
             [
                 compiler,
                 "-Wall",
+                "-Wextra",
                 "-Werror",
                 "-O1",
                 "-I" + os.path.join(ROOT, "include"),

@@ -130,8 +130,12 @@ int main(int argc, char **argv) {
     assert(unlink(notify_icon) == 0);
     write_file(notify_icon, new_icon, sizeof(new_icon));
 
-    /* 6. Invalid arguments and overlong paths fail safely. */
+    /* 6. Invalid arguments, traversal/NPXS title IDs, and overlong paths fail safely. */
     assert(wkal_shell_icon_sync_at(apps, meta, "BAD", notify_icon,
+                                   new_icon, sizeof(new_icon), fake_register) == WKAL_SHELL_ICON_FAILED);
+    assert(wkal_shell_icon_sync_at(apps, meta, "../etc/..", notify_icon,
+                                   new_icon, sizeof(new_icon), fake_register) == WKAL_SHELL_ICON_FAILED);
+    assert(wkal_shell_icon_sync_at(apps, meta, "NPXS40001", notify_icon,
                                    new_icon, sizeof(new_icon), fake_register) == WKAL_SHELL_ICON_FAILED);
     assert(wkal_shell_icon_sync_at(apps, meta, "FAKE10101", notify_icon,
                                    NULL, 0, fake_register) == WKAL_SHELL_ICON_FAILED);

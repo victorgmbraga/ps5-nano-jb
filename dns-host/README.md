@@ -30,9 +30,10 @@ Stable releases built by `.github/workflows/release.yml` automatically build `dn
 
 On the DNS host:
 
-1. Install the validated forced-command receiver script as `root`:
+1. Install the validated forced-command receiver script as `root` and create a staging directory owned by the deploy user:
    ```sh
    sudo install -o root -g root -m 0755 deploy-site.sh /opt/ps5-nano-dns/deploy-site.sh
+   sudo install -d -o <DNS_USER> -m 0750 /opt/ps5-nano-dns/deploy-work
    ```
 2. Add a dedicated SSH deploy public key to `~/.ssh/authorized_keys` restricted to that script only:
    ```text
@@ -40,6 +41,6 @@ On the DNS host:
    ```
 3. Configure these GitHub Actions repository secrets (if omitted, the deploy step is skipped cleanly):
    - `DNS_HOST` — public IPv4 or hostname of the DNS VPS
-   - `DNS_USER` — SSH user owning `/opt/ps5-nano-dns/site`
+   - `DNS_USER` — SSH user owning `/opt/ps5-nano-dns/site` and `/opt/ps5-nano-dns/deploy-work`
    - `DNS_SSH_KEY` — private key matching the restricted `authorized_keys` entry
    - `DNS_SSH_KNOWN_HOSTS` — pinned SSH host key line (`<host> ssh-ed25519 <key>`)

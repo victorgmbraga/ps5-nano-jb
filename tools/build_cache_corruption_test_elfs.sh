@@ -19,18 +19,22 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-USER_ARGS=()
-if ! docker --version 2>/dev/null | grep -qi podman; then
-    USER_ARGS=(-u "$(id -u):$(id -g)")
-fi
-
 build() {
     local mode="$1"
     if [ -x /opt/ps5-payload-sdk/bin/prospero-clang ]; then
         make clean all "SIMULATE=$mode"
     else
-        echo "  (no local SDK - building via Docker ps5-nano-jb-sdk)"
-        docker run --rm "${USER_ARGS[@]}" -v "$(pwd)":/src -w /src ps5-nano-jb-sdk \
+        echo "  (no local SDK - building via Docker/Podman ps5-nano-jb-sdk)"
+        local rt="${DOCKER:-$(command -v docker || command -v podman || true)}"
+        if [ -z "$rt" ]; then
+            echo "Error: neither docker nor podman was found in PATH." >&2
+            exit 1
+        fi
+        local user_args=()
+        if ! "$rt" --version 2>/dev/null | grep -qi podman; then
+            user_args=(-u "$(id -u):$(id -g)")
+        fi
+        "$rt" run --rm "${user_args[@]}" -v "$(pwd)":/src -w /src ps5-nano-jb-sdk \
             make clean all "SIMULATE=$mode"
     fi
 }

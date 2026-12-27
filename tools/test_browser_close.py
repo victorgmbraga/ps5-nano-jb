@@ -54,6 +54,7 @@ def main():
                 compiler,
                 "-DWKAL_BROWSER_CLOSE_HOST_TEST",
                 "-Wall",
+                "-Wextra",
                 "-Werror",
                 "-I" + directory,
                 "-I" + os.path.join(ROOT, "include"),

@@ -562,7 +562,31 @@ def main():
                 finally:
                     os.chmod(ro_info_db, 0o644)
 
-            print("Home placement checks passed: pure helpers + live SQLite app.db/appinfo.db fixtures (FW 11.60 + FW 5-10 field_list + legacy schemas).")
+            # Verify NPXS40002 AsyncStorage query cache clearing (WAL-safe, symlink-safe)
+            home_priv = os.path.join(tmp, "home_priv")
+            asi_dir = os.path.join(home_priv, "179a0cd8", "nobackup", "rnps", "NPXS40002")
+            os.makedirs(asi_dir)
+            asi_db = os.path.join(asi_dir, "asi_sqlite.db")
+            con_asi = sqlite3.connect(asi_db)
+            con_asi.executescript(
+                """
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE table_key_value (key TEXT PRIMARY KEY, value TEXT);
+                INSERT INTO table_key_value VALUES ('rnps-home-ui:query-cache:games', 'stale');
+                INSERT INTO table_key_value VALUES ('rnps-home-ui:prefs', 'keep');
+                """
+            )
+            con_asi.commit()
+            con_asi.close()
+            # Symlinked user dir must be ignored safely
+            os.symlink(os.path.join(home_priv, "179a0cd8"), os.path.join(home_priv, "deadbeef"))
+            subprocess.run([db_bin, "--clear-cache", home_priv], check=True)
+            con_asi = sqlite3.connect(asi_db)
+            keys = [r[0] for r in con_asi.execute("SELECT key FROM table_key_value")]
+            con_asi.close()
+            assert keys == ["rnps-home-ui:prefs"], keys
+
+            print("Home placement checks passed: pure helpers + live SQLite app.db/appinfo.db/asi_sqlite.db fixtures (FW 11.60 + FW 5-10 field_list + legacy schemas).")
         else:
             print("Home placement checks passed: pure helpers (SQLite amalgamation not cached).")
 

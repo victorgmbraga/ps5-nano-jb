@@ -38,7 +38,7 @@ int wkal_runner_all_running(const wkal_payload_asset_t *payloads,
 
   for (size_t i = 0; i < count; i++) {
     const wkal_payload_asset_t *p = &payloads[i];
-    if (!p->deduplicate || !p->process_name) {
+    if (!p->deduplicate || !p->process_name || !p->process_name[0]) {
       return 0;
     }
     if (ops->find_pid(p->process_name) <= 0) {
@@ -85,7 +85,8 @@ static int prepare_payload_buffer(const wkal_payload_asset_t *p,
   unsigned long destlen = (unsigned long)p->orig_size;
   unsigned long sourcelen = (unsigned long)p->stored_size;
   int err = puff(buf, &destlen, p->data, &sourcelen);
-  if (err != 0 || destlen != (unsigned long)p->orig_size) {
+  if (err != 0 || destlen != (unsigned long)p->orig_size ||
+      sourcelen != (unsigned long)p->stored_size) {
     runner_logf(ops, "runner: inflate failed for %s (err=%d, got=%lu, exp=%zu)",
                 label, err, destlen, p->orig_size);
     free(buf);
@@ -126,7 +127,10 @@ int wkal_runner_execute_ex(const wkal_payload_asset_t *payloads,
     uint8_t *owned_buf = NULL;
     int step_ok = 1;
 
-    if (!prepare_payload_buffer(p, ops, &elf, &elf_size, &owned_buf)) {
+    if (!p->process_name || !p->process_name[0]) {
+      runner_logf(ops, "runner: %s missing process_name", label);
+      step_ok = 0;
+    } else if (!prepare_payload_buffer(p, ops, &elf, &elf_size, &owned_buf)) {
       step_ok = 0;
     } else if (ops->sanity_check(elf, elf_size) != 0) {
       runner_logf(ops, "%s is corrupted",

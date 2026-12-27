@@ -65,6 +65,7 @@ def main():
             [
                 compiler,
                 "-Wall",
+                "-Wextra",
                 "-Werror",
                 "-O1",
                 "-I" + tmp,

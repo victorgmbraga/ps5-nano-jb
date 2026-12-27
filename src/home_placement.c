@@ -505,7 +505,7 @@ static int hp_collect_user_schemas(sqlite3 *app_db,
         u->icon_has_hub         = hp_column_exists(app_db, name, "hubAppUri");
 
         char cicon_tbl[64];
-        snprintf(cicon_tbl, sizeof(cicon_tbl), "tbl_concepticoninfo_%s", suffix);
+        snprintf(cicon_tbl, sizeof(cicon_tbl), "tbl_concepticoninfo_%.20s", suffix);
         if (hp_table_exists(app_db, cicon_tbl)) {
             u->cicon_has_primary_tid = hp_column_exists(app_db, cicon_tbl, "primaryTitleId");
             u->cicon_has_cid         = hp_column_exists(app_db, cicon_tbl, "localConceptId");
@@ -778,9 +778,9 @@ static int hp_apply_paths_ex(const char *app_db_path,
 
     struct hp_app_schema app_sc;
     hp_probe_app_schema(app_db, &app_sc);
-    if (!app_sc.has_content_tbl ||
-        ((disp_location > 0 && !app_sc.has_content_disp) &&
-         (sort_priority > 0 && !app_sc.has_content_sort))) {
+    int can_disp = (disp_location > 0 && app_sc.has_content_disp);
+    int can_sort = (sort_priority > 0 && app_sc.has_content_sort);
+    if (!app_sc.has_content_tbl || (!can_disp && !can_sort)) {
         goto out;
     }
 
@@ -1173,7 +1173,7 @@ out:
     return rc;
 }
 
-static void hp_clear_asi_query_cache(const char *home_priv_dir) {
+void wkal_home_clear_query_cache_dir(const char *home_priv_dir) {
     if (!home_priv_dir || !home_priv_dir[0]) {
         return;
     }
@@ -1218,6 +1218,11 @@ static void hp_clear_asi_query_cache(const char *home_priv_dir) {
         if (lstat(db_path, &st) != 0 || !S_ISREG(st.st_mode)) {
             continue;
         }
+        uid_t saved_euid = geteuid();
+        int switched_euid = 0;
+        if (saved_euid == 0 && st.st_uid != 0 && seteuid(st.st_uid) == 0) {
+            switched_euid = 1;
+        }
         sqlite3 *asi = NULL;
         if (sqlite3_open_v2(db_path, &asi, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK &&
             sqlite3_db_readonly(asi, "main") == 0) {
@@ -1234,12 +1239,25 @@ static void hp_clear_asi_query_cache(const char *home_priv_dir) {
                     hp_exec(asi, "ROLLBACK;");
                 }
             }
+            int wal_log = 0, wal_ckpt = 0;
+            if (sqlite3_wal_checkpoint_v2(asi, NULL, SQLITE_CHECKPOINT_TRUNCATE,
+                                          &wal_log, &wal_ckpt) != SQLITE_OK) {
+                (void)sqlite3_wal_checkpoint_v2(asi, NULL, SQLITE_CHECKPOINT_PASSIVE,
+                                                &wal_log, &wal_ckpt);
+            }
         }
         if (asi) {
             sqlite3_close(asi);
         }
+        if (switched_euid) {
+            (void)seteuid(saved_euid);
+        }
     }
     closedir(d);
+}
+
+void wkal_home_clear_query_cache(void) {
+    wkal_home_clear_query_cache_dir(WKAL_HP_HOME_PRIV_DIR);
 }
 
 int wkal_home_placement_apply_paths(const char *app_db_path,
@@ -1263,8 +1281,8 @@ int wkal_home_placement_apply(const char *title_id,
                                &app_db_committed);
     if (rc == WKAL_HP_APPLIED || app_db_committed) {
         /* Drop any stale NPXS40002 fast-boot experience list whenever app.db
-         * was modified so the next boot picks up the updated placement. */
-        hp_clear_asi_query_cache(WKAL_HP_HOME_PRIV_DIR);
+         * was modified so the next boot or reload picks up the updated placement. */
+        wkal_home_clear_query_cache();
     }
     return rc;
 }

@@ -50,6 +50,10 @@ jobs:
           if [[ -z "$tag" ]]; then
             tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
           fi
+          if [[ ! "$tag" =~ ^v[0-9]+([.-][A-Za-z0-9._-]+)?$ ]]; then
+            echo "Error: invalid release tag: '$tag'" >&2
+            exit 1
+          fi
           ./dns-host/build_site.sh --tag "$tag"
           tar -C dns-host/site -czf dns-site.tar.gz .
           launcher_size="$(wc -c < dns-host/site/run/shared/dns-nano-jb-launcher.elf | tr -d '[:space:]')"
@@ -92,13 +96,13 @@ jobs:
             "${DNS_USER}@${DNS_HOST}" < dns-site.tar.gz
 
           echo "Verifying live HTTPS response on ${DNS_HOST}..."
-          body="$(curl -fsSk --max-time 15 --resolve "manuals.playstation.net:443:${DNS_HOST}" https://manuals.playstation.net/)"
-          if ! grep -Fq "$TAG" <<< "$body"; then
+          body="$(curl -fsSk --max-time 15 --connect-to "manuals.playstation.net:443:${DNS_HOST}:443" https://manuals.playstation.net/)"
+          if ! grep -Fq -- "&middot; ${TAG}</p>" <<< "$body"; then
             echo "Error: live index.html on ${DNS_HOST} does not contain expected tag ${TAG}." >&2
             exit 1
           fi
 
-          headers="$(curl -fsSkI --max-time 15 --resolve "manuals.playstation.net:443:${DNS_HOST}" https://manuals.playstation.net/run/shared/dns-nano-jb-launcher.elf)"
+          headers="$(curl -fsSkI --max-time 15 --connect-to "manuals.playstation.net:443:${DNS_HOST}:443" https://manuals.playstation.net/run/shared/dns-nano-jb-launcher.elf)"
           actual_size="$(awk 'tolower($1)=="content-length:" {gsub(/\r/,"",$2); print $2}' <<< "$headers")"
           if [[ "$actual_size" != "$EXPECTED_LAUNCHER_SIZE" ]]; then
             echo "Error: live launcher Content-Length (${actual_size:-empty}) != expected (${EXPECTED_LAUNCHER_SIZE})." >&2

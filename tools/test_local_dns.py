@@ -23,6 +23,7 @@ def main():
                 compiler,
                 "-DWKAL_LOCAL_DNS_HOST_TEST",
                 "-Wall",
+                "-Wextra",
                 "-Werror",
                 "-I" + os.path.join(ROOT, "include"),
                 os.path.join(ROOT, "src", "local_dns.c"),

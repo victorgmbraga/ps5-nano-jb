@@ -239,7 +239,7 @@ void wkal_sh_build_xom_jump(uint8_t out[32], size_t orig_len, uintptr_t target) 
 void wkal_sh_build_trampoline(uint8_t out[64], const uint8_t *orig_bytes,
                               size_t orig_len, uintptr_t resume_addr) {
   memset(out, 0xcc, 64);
-  if (orig_len > 48) {
+  if (!orig_bytes || orig_len > 48) {
     return;
   }
   memcpy(out, orig_bytes, orig_len);
@@ -1630,6 +1630,9 @@ static int sh_trigger_reload_attached(pid_t pid, uintptr_t mapping,
   return st == 0 ? 0 : -1;
 }
 
+static int sh_read_remote_reload_stub(pid_t pid, uintptr_t mapping,
+                                      struct wkal_sh_stub_header *out_hdr);
+
 enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
   if (!wkal_sh_validate_title_id(title_id)) {
     klog_puts("shellui-hide: invalid title ID; skipping");
@@ -1745,6 +1748,11 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
       klog_printf("shellui-hide: already active for %s\n", title_id);
       return WKAL_SH_ALREADY_ACTIVE;
     }
+    struct wkal_sh_stub_header remote_hdr;
+    if (sh_read_remote_reload_stub(pid, existing, &remote_hdr) != 0) {
+      klog_puts("shellui-hide: existing remote stub header invalid; skipping");
+      return WKAL_SH_ERROR;
+    }
     struct sh_creds creds;
     if (sh_ensure_debug_creds(&creds) != 0) {
       sh_restore_debug_creds(&creds);
@@ -1756,7 +1764,7 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
         kernel_proc_copyin(pid, &one, (intptr_t)act_addr, sizeof(one)) == 0) {
       struct reg orig_reg;
       if (sh_attach_at_evf_wait(pid, &evf, 5000, &orig_reg) == 0 &&
-          sh_trigger_reload_attached(pid, existing, hdr, &orig_reg) == 0) {
+          sh_trigger_reload_attached(pid, existing, &remote_hdr, &orig_reg) == 0) {
         res = WKAL_SH_ALREADY_ACTIVE;
       }
     }
@@ -1969,6 +1977,245 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
   if (result == WKAL_SH_ERROR) {
     klog_printf("shellui-hide: aborted after retries (stage=%s errno=%d)\n",
                 last_stage, last_errno);
+  }
+
+  sh_restore_debug_creds(&creds);
+  return result;
+}
+
+static int sh_threads_outside_range(pid_t pid, uintptr_t start, uintptr_t end) {
+  int n = sh_ptrace(PT_GETNUMLWPS, pid, 0, 0);
+  if (n <= 0 || n > 4096) {
+    return -1;
+  }
+  lwpid_t *lwps = calloc((size_t)n, sizeof(*lwps));
+  if (!lwps) {
+    return -1;
+  }
+  if (sh_ptrace(PT_GETLWPLIST, pid, (caddr_t)lwps, n) != n) {
+    free(lwps);
+    return -1;
+  }
+
+  int rc = 0;
+  for (int i = 0; i < n; i++) {
+    struct reg r;
+    if (sh_ptrace(PT_GETREGS, lwps[i], (caddr_t)&r, 0) != 0) {
+      rc = -1;
+      break;
+    }
+    uintptr_t rip = (uintptr_t)r.r_rip;
+    if (rip >= start && rip < end) {
+      rc = 1;
+      break;
+    }
+  }
+  free(lwps);
+  return rc;
+}
+
+static void sh_unmap_if_idle(pid_t pid, const struct sh_evf_site *evf,
+                             uintptr_t mapping, size_t size) {
+  struct reg orig_reg;
+  if (sh_attach_at_evf_wait(pid, evf, 1500, &orig_reg) != 0) {
+    return;
+  }
+  if (sh_threads_outside_range(pid, mapping, mapping + size) == 0) {
+    (void)sh_remote_syscall(pid, evf->sysc_insn, SYS_munmap,
+                            mapping, (uint64_t)size, 0, 0, 0, 0);
+  }
+  (void)sh_pt_detach(pid);
+}
+
+static int sh_read_remote_reload_stub(pid_t pid, uintptr_t mapping,
+                                      struct wkal_sh_stub_header *out_hdr) {
+  struct wkal_sh_stub_header rhdr;
+  memset(&rhdr, 0, sizeof(rhdr));
+  if (kernel_proc_copyout(pid, (intptr_t)mapping, &rhdr, sizeof(rhdr)) != 0) {
+    return -1;
+  }
+  if (rhdr.magic != WKAL_SH_MAGIC ||
+      rhdr.off_boot < sizeof(rhdr) || rhdr.off_boot >= 0x1000u ||
+      rhdr.off_do_reload < sizeof(rhdr) || rhdr.off_do_reload >= 0x1000u) {
+    return -1;
+  }
+
+  struct wkal_sh_shared rsh;
+  memset(&rsh, 0, sizeof(rsh));
+  if (kernel_proc_copyout(pid, (intptr_t)(mapping + WKAL_SH_SHARED_OFF),
+                          &rsh, sizeof(rsh)) != 0) {
+    return -1;
+  }
+  if (rsh.magic != WKAL_SH_MAGIC ||
+      !rsh.mono_get_root_domain || !rsh.mono_thread_attach ||
+      !rsh.mono_string_new || !rsh.fn_reload_app) {
+    return -1;
+  }
+
+  *out_hdr = rhdr;
+  return 0;
+}
+
+enum wkal_shellui_hide_status wkal_shellui_reload_home(void) {
+  if (wkal_sh_stub_bin_size < sizeof(struct wkal_sh_stub_header) ||
+      wkal_sh_stub_bin_size > 0x1000) {
+    klog_puts("shellui-reload: invalid embedded stub size; skipping");
+    return WKAL_SH_ERROR;
+  }
+  const struct wkal_sh_stub_header *hdr =
+      (const struct wkal_sh_stub_header *)wkal_sh_stub_bin;
+  if (hdr->magic != WKAL_SH_MAGIC) {
+    klog_puts("shellui-reload: bad stub header magic; skipping");
+    return WKAL_SH_ERROR;
+  }
+
+  pid_t pid = sh_find_shellui_pid();
+  if (pid <= 0 || pid == getpid()) {
+    klog_puts("shellui-reload: SceShellUI not found; skipping");
+    return WKAL_SH_SKIPPED;
+  }
+
+  struct sh_evf_site evf;
+  if (sh_resolve_evf_site(pid, &evf) != 0) {
+    klog_puts("shellui-reload: event-wait site unsupported; skipping");
+    return WKAL_SH_SKIPPED;
+  }
+
+  static const struct wkal_sh_cli_method_spec spec_reload = {
+      "ReactApplicationSceneManager", "ReloadApp", 1, 1};
+  static const struct wkal_sh_cli_method_spec spec_app = {
+      "AppBrowseItemAccessor", "BuildWhereClause", 0, 1};
+
+  uintptr_t fn_reload = 0;
+  uintptr_t fn_app = 0;
+  struct sh_aot_module mod;
+  if (sh_aot_module_open(pid, "ReactNative.Vsh.Common.dll.sprx", &mod) == 0) {
+    fn_reload = sh_aot_module_resolve(&mod, &spec_reload, NULL, NULL);
+    sh_aot_module_close(&mod);
+  }
+  if (!fn_reload) {
+    klog_puts("shellui-reload: ReloadApp method unavailable; skipping");
+    return WKAL_SH_SKIPPED;
+  }
+
+  uint32_t hm = 0;
+  if (kernel_dynlib_handle(pid, "libmonosgen-2.0.sprx", &hm) != 0) {
+    klog_puts("shellui-reload: libmonosgen-2.0.sprx not found; skipping");
+    return WKAL_SH_SKIPPED;
+  }
+  uint64_t m_get_dom = (uint64_t)kernel_dynlib_dlsym(pid, hm, "mono_get_root_domain");
+  uint64_t m_attach = (uint64_t)kernel_dynlib_dlsym(pid, hm, "mono_thread_attach");
+  uint64_t m_snew = (uint64_t)kernel_dynlib_dlsym(pid, hm, "mono_string_new");
+  if (!m_get_dom || !m_attach || !m_snew) {
+    klog_puts("shellui-reload: required Mono exports unavailable; skipping");
+    return WKAL_SH_SKIPPED;
+  }
+
+  /* Reuse an already-mapped shellui_hide stub (for example installed by Nano JB)
+   * without touching its active flag or installed hooks. */
+  if (sh_aot_module_open(pid, "Sce.Vsh.Accessor.Db.dll.sprx", &mod) == 0) {
+    fn_app = sh_aot_module_resolve(&mod, &spec_app, NULL, NULL);
+    sh_aot_module_close(&mod);
+  }
+  uintptr_t existing = fn_app ? sh_detect_existing_mapping(pid, fn_app) : 0;
+  struct wkal_sh_stub_header remote_hdr;
+  int reuse_existing =
+      existing && sh_read_remote_reload_stub(pid, existing, &remote_hdr) == 0;
+
+  struct sh_creds creds;
+  if (sh_ensure_debug_creds(&creds) != 0) {
+    klog_puts("shellui-reload: unable to enable tracing credentials");
+    sh_restore_debug_creds(&creds);
+    return WKAL_SH_ERROR;
+  }
+
+  enum wkal_shellui_hide_status result = WKAL_SH_ERROR;
+
+  if (reuse_existing) {
+    for (int attempt = 0; attempt < 3; attempt++) {
+      struct reg orig_reg;
+      if (sh_attach_at_evf_wait(pid, &evf, 3000, &orig_reg) != 0) {
+        usleep(SH_RETRY_DELAY_US);
+        continue;
+      }
+      if (sh_trigger_reload_attached(pid, existing, &remote_hdr, &orig_reg) == 0) {
+        klog_puts("shellui-reload: reloaded NPXS40002 via existing stub");
+        result = WKAL_SH_APPLIED;
+      } else {
+        klog_puts("shellui-reload: ReloadApp via existing stub did not complete cleanly");
+      }
+      break;
+    }
+    sh_restore_debug_creds(&creds);
+    return result;
+  }
+
+  for (int attempt = 0; attempt < 6; attempt++) {
+    struct reg orig_reg;
+    if (sh_attach_at_evf_wait(pid, &evf, 2500, &orig_reg) != 0) {
+      usleep(SH_RETRY_DELAY_US);
+      continue;
+    }
+
+    long map = sh_remote_syscall(pid, evf.sysc_insn, SYS_mmap,
+                                 0, 2 * WKAL_SH_PS5_PAGE_SIZE,
+                                 PROT_READ | PROT_WRITE,
+                                 MAP_PRIVATE | MAP_ANONYMOUS,
+                                 (uint64_t)-1, 0);
+    if (map == -1 || map == 0) {
+      (void)sh_pt_detach(pid);
+      usleep(SH_RETRY_DELAY_US);
+      continue;
+    }
+    uintptr_t mapping = (uintptr_t)map;
+
+    struct wkal_sh_shared sh;
+    memset(&sh, 0, sizeof(sh));
+    sh.magic = WKAL_SH_MAGIC;
+    sh.active = 0u;
+    sh.mono_get_root_domain = m_get_dom;
+    sh.mono_thread_attach = m_attach;
+    sh.mono_string_new = m_snew;
+    sh.fn_reload_app = fn_reload;
+
+    if (sh_pt_copyin(pid, wkal_sh_stub_bin, mapping, wkal_sh_stub_bin_size) != 0 ||
+        sh_pt_copyin(pid, &sh, mapping + WKAL_SH_SHARED_OFF, sizeof(sh)) != 0) {
+      (void)sh_remote_syscall(pid, evf.sysc_insn, SYS_munmap,
+                              mapping, 2 * WKAL_SH_PS5_PAGE_SIZE, 0, 0, 0, 0);
+      (void)sh_pt_detach(pid);
+      usleep(SH_RETRY_DELAY_US);
+      continue;
+    }
+
+    long mp = sh_remote_syscall(pid, evf.sysc_insn, SYS_mprotect,
+                                mapping, WKAL_SH_PS5_PAGE_SIZE, PROT_READ,
+                                0, 0, 0);
+    if (mp != 0 ||
+        kernel_mprotect(pid, (intptr_t)mapping, WKAL_SH_PS5_PAGE_SIZE,
+                        PROT_READ | PROT_EXEC) != 0 ||
+        kernel_get_vmem_protection(pid, (intptr_t)mapping,
+                                   WKAL_SH_PS5_PAGE_SIZE) != (PROT_READ | PROT_EXEC) ||
+        kernel_get_vmem_protection(pid, (intptr_t)(mapping + WKAL_SH_SHARED_OFF),
+                                   WKAL_SH_PS5_PAGE_SIZE) != (PROT_READ | PROT_WRITE)) {
+      (void)sh_remote_syscall(pid, evf.sysc_insn, SYS_munmap,
+                              mapping, 2 * WKAL_SH_PS5_PAGE_SIZE, 0, 0, 0, 0);
+      (void)sh_pt_detach(pid);
+      usleep(SH_RETRY_DELAY_US);
+      continue;
+    }
+
+    if (sh_trigger_reload_attached(pid, mapping, hdr, &orig_reg) == 0) {
+      usleep(100000);
+      sh_unmap_if_idle(pid, &evf, mapping, 2 * WKAL_SH_PS5_PAGE_SIZE);
+      klog_puts("shellui-reload: reloaded NPXS40002 in place");
+      result = WKAL_SH_APPLIED;
+      break;
+    }
+
+    usleep(100000);
+    sh_unmap_if_idle(pid, &evf, mapping, 2 * WKAL_SH_PS5_PAGE_SIZE);
+    klog_puts("shellui-reload: ReloadApp call did not complete cleanly");
+    break;
   }
 
   sh_restore_debug_creds(&creds);

@@ -37,9 +37,30 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-if [ -z "$(docker images -q "$IMAGE_NAME")" ]; then
-    docker build -t "$IMAGE_NAME" -f "$ROOT/third_party/ps5-webkit-remote-loader/Dockerfile.sdk" "$ROOT/third_party/ps5-webkit-remote-loader"
+if [ -n "$TAG" ] && [[ ! "$TAG" =~ ^v[0-9]+([.-][A-Za-z0-9._-]+)?$ ]]; then
+    echo "Error: invalid release tag: '$TAG'" >&2
+    exit 1
 fi
+
+CONTAINER_CMD="${CONTAINER_CMD:-}"
+if [ -z "$CONTAINER_CMD" ]; then
+    if command -v docker >/dev/null 2>&1; then
+        CONTAINER_CMD="docker"
+    elif command -v podman >/dev/null 2>&1; then
+        CONTAINER_CMD="podman"
+    else
+        echo "Error: neither docker nor podman found in PATH." >&2
+        exit 1
+    fi
+fi
+
+if [ -z "$("$CONTAINER_CMD" images -q "$IMAGE_NAME")" ]; then
+    "$CONTAINER_CMD" build -t "$IMAGE_NAME" -f "$ROOT/third_party/ps5-webkit-remote-loader/Dockerfile.sdk" "$ROOT/third_party/ps5-webkit-remote-loader"
+fi
+
+RESOLVED_PROFILE_ID="$(PROFILE="$PROFILE_NAME" python3 "$ROOT/tools/profile_config.py" --get id)"
+ELF_PREFIX="$(PROFILE="$PROFILE_NAME" python3 "$ROOT/tools/profile_config.py" --get elf_prefix)"
+profile_id="dns-${RESOLVED_PROFILE_ID}"
 
 mkdir -p "$ROOT/build"
 WORK="$(mktemp -d "$ROOT/build/dns-work.XXXXXX")"
@@ -55,21 +76,26 @@ cleanup() {
     else
         rm -f "$PROFILE_HDR"
     fi
+    rm -rf "$ROOT/build/deps/${profile_id}" "$ROOT/build/launcher/${profile_id}"
     rm -rf "$WORK"
 }
 trap cleanup EXIT
 
-ELF_PREFIX="$(PROFILE="$PROFILE_NAME" python3 "$ROOT/tools/profile_config.py" --get elf_prefix)"
-
+DOWNLOADED_FROM_RELEASE=0
 if [ -z "$ELF_DIR" ]; then
+    DOWNLOADED_FROM_RELEASE=1
     ELF_DIR="$WORK/release-elfs"
     mkdir -p "$ELF_DIR"
     if [ -z "$TAG" ]; then
         TAG="$(gh release view --repo "$REPO" --json tagName --jq .tagName)"
+        if [[ ! "$TAG" =~ ^v[0-9]+([.-][A-Za-z0-9._-]+)?$ ]]; then
+            echo "Error: unexpected tag from GitHub release: '$TAG'" >&2
+            exit 1
+        fi
     fi
     echo "Downloading PS5 Nano JB (${PROFILE_NAME} ${TAG}) from ${REPO}..."
     gh release download "$TAG" --repo "$REPO" --dir "$ELF_DIR" \
-        -p "${ELF_PREFIX}_v*.elf"
+        -p "${ELF_PREFIX}_v*.elf" -p "manifest.json"
 fi
 
 elf_file=""
@@ -87,6 +113,40 @@ if [ -z "$elf_file" ] || [ ! -s "$elf_file" ]; then
     exit 1
 fi
 
+# Verify ELF magic and (when manifest.json is available) verify SHA-256 against it.
+python3 - "$elf_file" "$ELF_DIR/manifest.json" "$RESOLVED_PROFILE_ID" "$DOWNLOADED_FROM_RELEASE" <<'PY'
+import hashlib, json, os, sys
+
+elf_path, manifest_path, prof_id, downloaded = sys.argv[1:5]
+with open(elf_path, "rb") as f:
+    data = f.read()
+if len(data) < 64 or data[:4] != b"\x7fELF":
+    raise SystemExit(f"Error: {elf_path} is not a valid ELF binary")
+
+if os.path.isfile(manifest_path):
+    with open(manifest_path, encoding="utf-8") as f:
+        manifest = json.load(f)
+    elf_name = os.path.basename(elf_path)
+    entries = manifest.get("profiles") or []
+    match = next(
+        (e for e in entries if e.get("id") == prof_id or e.get("elf") == elf_name),
+        None,
+    )
+    if not match or not match.get("sha256"):
+        raise SystemExit(
+            f"Error: {manifest_path} does not contain a sha256 entry for {prof_id} ({elf_name})"
+        )
+    expected = str(match["sha256"]).lower()
+    actual = hashlib.sha256(data).hexdigest().lower()
+    if actual != expected:
+        raise SystemExit(
+            f"Error: SHA-256 mismatch for {elf_name}: expected {expected}, got {actual}"
+        )
+    print(f"Verified {elf_name} SHA-256 against manifest.json ({actual[:16]}...)")
+elif downloaded == "1":
+    print(f"Warning: manifest.json not present in release; verified ELF magic for {os.path.basename(elf_path)}")
+PY
+
 if [ -z "$TAG" ]; then
     TAG="v$(basename "$elf_file" | sed -E "s/^${ELF_PREFIX}_v(.+)\.elf$/\1/")"
 fi
@@ -99,14 +159,15 @@ if [ "$elf_rel" = "$elf_file" ]; then
 fi
 
 USER_ARGS=()
-if ! docker --version 2>/dev/null | grep -qi podman; then
+if ! "$CONTAINER_CMD" --version 2>/dev/null | grep -qi podman; then
     USER_ARGS=(-u "$(id -u):$(id -g)")
 fi
 
-rm -rf "$SITE_DIR"
-mkdir -p "$RUN_DIR"
+STAGE_SITE="$WORK/site"
+STAGE_RUN="$STAGE_SITE/run"
+mkdir -p "$STAGE_RUN"
+stage_run_rel="${STAGE_RUN#"$ROOT/"}"
 
-profile_id="dns-${PROFILE_NAME}"
 tmp_prof="$WORK/${profile_id}.json"
 python3 - "$ROOT" "$tmp_prof" "$PROFILE_NAME" "$profile_id" "$elf_rel" <<'PY'
 import json, os, sys
@@ -140,17 +201,18 @@ with open(out_path, "w", encoding="utf-8") as f:
 PY
 
 prof_rel="${tmp_prof#"$ROOT/"}"
-echo "=== Staging DNS installer page for ${PROFILE_NAME} (${TAG}) ==="
-docker run --rm "${USER_ARGS[@]}" \
+echo "=== Staging DNS installer page for ${RESOLVED_PROFILE_ID} (${TAG}) ==="
+"$CONTAINER_CMD" run --rm "${USER_ARGS[@]}" \
     -e "PROFILE=${prof_rel}" \
     -e "BUILD_VERSION=${VERSION}" \
     -e "DNS_PROFILE_ID=${profile_id}" \
+    -e "DNS_STAGE_RUN=${stage_run_rel}" \
     -v "$ROOT":/src -w /src "$IMAGE_NAME" \
     bash -c 'set -euo pipefail
         ./tools/download_deps.sh
         ./tools/build_launcher.sh
         python3 tools/build_modular_page.py \
-            --output-dir "dns-host/site/run" \
+            --output-dir "$DNS_STAGE_RUN" \
             --loader-dir third_party/ps5-webkit-remote-loader \
             --version "$BUILD_VERSION" \
             --elfldr-name "${DNS_PROFILE_ID}-launcher.elf" \
@@ -158,33 +220,50 @@ docker run --rm "${USER_ARGS[@]}" \
         rm -rf "build/deps/${DNS_PROFILE_ID}" "build/launcher/${DNS_PROFILE_ID}"
     '
 
-# Render lightweight 5-second cancelable countdown page at site/index.html
-python3 - "$ROOT" "$DNS_DIR/countdown.html" "$SITE_DIR/index.html" "$PROFILE_NAME" "$TAG" <<'PY'
+# Render lightweight 5-second cancelable countdown page into staged site/index.html
+python3 - "$ROOT" "$DNS_DIR/countdown.html" "$STAGE_SITE/index.html" "$PROFILE_NAME" "$TAG" <<'PY'
 import html as html_lib
-import json, os, sys
+import os, re, sys
 
 root, tmpl_path, out_path, profile_name, tag = sys.argv[1:6]
-prof_path = os.path.join(root, "profiles", f"{profile_name}.json")
-if os.path.isfile(prof_path):
-    prof = json.load(open(prof_path, encoding="utf-8"))
-    items = prof.get("payloads") or ([prof["payload"]] if "payload" in prof else [])
-    names = [item["name"] for item in items]
-    if prof.get("local_elfldr"):
-        names.append("elfldr 127.0.0.1:9021")
-    comp = prof.get("companion_installer")
-    if comp and comp.get("name"):
-        names.append(comp["name"])
-    summary = " + ".join(names)
-else:
-    summary = profile_name
+sys.path.insert(0, os.path.join(root, "tools"))
+from profile_config import load_profile
 
-html = open(tmpl_path, encoding="utf-8").read()
+prof = load_profile(profile_name)
+names = [item["name"] for item in prof.get("payloads") or []]
+if prof.get("local_elfldr"):
+    names.append("elfldr 127.0.0.1:9021")
+comp = prof.get("companion_installer")
+if comp and comp.get("name"):
+    names.append(comp["name"])
+summary = " + ".join(names) if names else prof["app_name"]
+
+with open(tmpl_path, encoding="utf-8") as f:
+    html = f.read()
 html = html.replace("[[VARIANT_SUMMARY]]", html_lib.escape(summary, quote=True))
 html = html.replace("[[VERSION]]", html_lib.escape(tag, quote=True))
+unresolved = re.findall(r"\[\[[A-Z0-9_]+\]\]", html)
+if unresolved:
+    raise SystemExit(f"Error: unresolved placeholders in countdown HTML: {unresolved}")
 with open(out_path, "w", encoding="utf-8") as f:
     f.write(html)
 print(f"Rendered lightweight countdown {out_path} ({len(html)} bytes)")
 PY
 
-echo "Built PS5 Nano JB DNS site (${PROFILE_NAME} ${TAG}) into $SITE_DIR:"
+# Replace SITE_DIR only after staging succeeds completely.
+SITE_PREV="${SITE_DIR}.prev.$$"
+rm -rf "$SITE_PREV"
+if [ -e "$SITE_DIR" ]; then
+    mv "$SITE_DIR" "$SITE_PREV"
+fi
+if ! mv "$STAGE_SITE" "$SITE_DIR"; then
+    if [ -e "$SITE_PREV" ]; then
+        mv "$SITE_PREV" "$SITE_DIR" || true
+    fi
+    echo "Error: failed to move staged site into $SITE_DIR" >&2
+    exit 1
+fi
+rm -rf "$SITE_PREV"
+
+echo "Built PS5 Nano JB DNS site (${RESOLVED_PROFILE_ID} ${TAG}) into $SITE_DIR:"
 du -sh "$SITE_DIR" "$RUN_DIR"

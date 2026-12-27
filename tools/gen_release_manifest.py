@@ -84,11 +84,15 @@ def build_manifest(assets_dir, version, tag, repo, profiles=None, generated_at=N
         size = os.path.getsize(elf_path)
         digest = sha256_file(elf_path)
         placement = "games" if (p.get("display_location") == 138) else "media"
+        author = str(p.get("author") or "").strip() or (
+            str(repo).split("/", 1)[0].strip() if "/" in str(repo) else ""
+        )
         entries.append(
             {
                 "id": p["id"],
                 "variant_of": p.get("variant_of") or "",
                 "app_name": p["app_name"],
+                "author": author,
                 "title_id": p["title_id"],
                 "port": p["port"],
                 "thread_name": p["thread_name"],

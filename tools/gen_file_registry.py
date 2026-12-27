@@ -168,7 +168,7 @@ def main():
 
     files = []
     for root, dirs, names in os.walk(dist_dir):
-        dirs.sort()
+        dirs[:] = [d for d in sorted(dirs) if not d.startswith(".")]
         for name in sorted(names):
             if name == "cache.appcache":
                 continue  # regenerated below
@@ -187,6 +187,9 @@ def main():
 
     files.append((f"/cache.appcache", manifest_path))
     files.sort(key=lambda f: f[0])
+
+    os.makedirs(os.path.dirname(os.path.abspath(header_out)), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(source_out)), exist_ok=True)
 
     # Header
     with open(header_out, "w", encoding="utf-8") as out:

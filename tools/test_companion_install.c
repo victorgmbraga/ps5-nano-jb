@@ -141,10 +141,58 @@ static void test_should_install_policy(const char *tmpdir) {
     assert(wkal_companion_verify_installed(
                apps_root, "WKMG00001", "nano-store",
                "victorgmbraga/ps5-nano-store", "v2") == 0);
-    /* Traversal/non-alphanumeric 9-char title IDs must be rejected. */
+    /* Traversal/non-alphanumeric 9-char and Sony system NPXS* title IDs must be rejected. */
     assert(wkal_companion_should_install(
                apps_root, "../etc/..", "nano-store",
                "victorgmbraga/ps5-nano-store", "v2") == 0);
+    assert(wkal_companion_should_install(
+               apps_root, "NPXS40001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v2") == 0);
+    assert(wkal_companion_verify_installed(
+               apps_root, "NPXS40001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v2") == 0);
+
+    /* 9. Pre-release/dev/dirty build at same numeric version must upgrade to
+     *    clean stable release (e.g. 9-pre-1 / 9-dev-abc -> v9), while a stable
+     *    release must NOT downgrade to a prerelease of the same number. */
+    write_file(param, "{\"titleId\":\"WKMG00001\",\"titleName\":\"Nano Store\"}");
+    write_file(meta,
+               "profile=nano-store\nversion=9-pre-1\ntitle_id=WKMG00001\n"
+               "app_name=Nano Store\nrepo=victorgmbraga/ps5-nano-store\n");
+    assert(wkal_companion_should_install(
+               apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v9") == 1);
+    assert(wkal_companion_verify_installed(
+               apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v9") == 0);
+    assert(wkal_companion_should_install(
+               apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v9-pre-1") == 0);
+    assert(wkal_companion_verify_installed(
+               apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v9-pre-1") == 1);
+
+    write_file(meta,
+               "profile=nano-store\nversion=9\ntitle_id=WKMG00001\n"
+               "app_name=Nano Store\nrepo=victorgmbraga/ps5-nano-store\n");
+    assert(wkal_companion_should_install(
+               apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v9-pre-1") == 0);
+
+    /* 10. Boundary-length apps_root (288..290 bytes, where param_path fits in
+     *     320 bytes but meta_path overflows) must NEVER falsely verify as 1. */
+    {
+        char border_root[300];
+        memset(border_root, 'a', 289);
+        border_root[0] = '/';
+        border_root[289] = '\0';
+        assert(wkal_companion_should_install(
+                   border_root, "WKMG00001", "nano-store",
+                   "victorgmbraga/ps5-nano-store", "v2") == 0);
+        assert(wkal_companion_verify_installed(
+                   border_root, "WKMG00001", "nano-store",
+                   "victorgmbraga/ps5-nano-store", "v2") == 0);
+    }
 }
 
 int main(int argc, char **argv) {

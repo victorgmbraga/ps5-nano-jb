@@ -60,6 +60,10 @@ static void on_sigterm(int sig) {
     sigterm_received = 1;
 }
 
+int wkal_sigterm_received(void) {
+    return sigterm_received != 0;
+}
+
 static int stop_previous_instances(const char *name) {
     for (int round = 0; round < WKALI_MAX_KILL_ROUNDS; round++) {
         pid_t pid = wkal_find_pid(name);
@@ -322,12 +326,14 @@ int main(void) {
         MHD_stop_daemon(daemon);
 
 #if WKAL_HAS_COMPANION_INSTALLER
-    if (completed && run_companion) {
+    if (completed && run_companion && !sigterm_received) {
         usleep(500000);
-        int comp_rc = wkal_companion_install_if_needed();
-        if (comp_rc == WKAL_COMPANION_FAILED) {
-            installer_notify(WKAL_APP_NAME " v%s cached (" WKAL_COMPANION_NAME " install failed)",
-                             WKAL_FULL_VERSION);
+        if (!sigterm_received) {
+            int comp_rc = wkal_companion_install_if_needed();
+            if (comp_rc == WKAL_COMPANION_FAILED && !sigterm_received) {
+                installer_notify(WKAL_APP_NAME " v%s cached (" WKAL_COMPANION_NAME " install failed)",
+                                 WKAL_FULL_VERSION);
+            }
         }
     }
 #endif

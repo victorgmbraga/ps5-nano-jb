@@ -127,6 +127,10 @@ def main():
     with open(template_path, "r", encoding="utf-8") as f:
         html = f.read()
 
+    for req_marker in ("[[KEXP_FILENAME]]", "[[ELFLDR_FILENAME]]"):
+        if req_marker not in html:
+            raise SystemExit(f"Error: {template_path} is missing required placeholder {req_marker!r}")
+
     html = html.replace("[[APP_NAME_PLACEHOLDER]]", html_lib.escape(app_name, quote=True))
     html = html.replace("[[APP_NAME_JSON]]", json_js(app_name))
     html = html.replace("[[PAYLOAD_NAME_JSON]]", json_js(payload_name))

@@ -4,6 +4,7 @@
  * the cache is complete and shuts the server down).
  */
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -151,10 +152,11 @@ static void write_nano_install_meta(void) {
 
     int ok = fprintf(f, "profile=%s\nversion=%s\ntitle_id=%s\napp_name=%s\nrepo=victorgmbraga/ps5-nano-jb\n",
                      WKAL_PROFILE_ID, WKAL_FULL_VERSION, WKAL_TITLE_ID, WKAL_APP_NAME) > 0;
-    if (ok && fflush(f) != 0)
+    if (ok && (ferror(f) != 0 || fflush(f) != 0))
         ok = 0;
-    if (ok)
-        (void)fsync(fileno(f));
+    if (ok && fsync(fileno(f)) != 0 &&
+        errno != EINVAL && errno != ENOTSUP && errno != EROFS)
+        ok = 0;
     if (fclose(f) != 0)
         ok = 0;
 
@@ -302,6 +304,22 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                     err = installer_install_app_if_needed();
                 }
                 if (!aborted_shutdown && err == 0) {
+#if WKAL_HAS_SHELL_ICON
+                    /* Sync the bundled payload icon BEFORE homescreen placement
+                     * so a fallback sceAppInstUtilAppInstallAll() cannot reset
+                     * sortPriority/dispLocation in app.db. */
+                    int si_rc = wkal_shell_icon_sync();
+                    if (si_rc == WKAL_SHELL_ICON_UPDATED) {
+                        installer_log("[WKALI] Synchronized %s homescreen/notification icon.\n",
+                                      WKAL_SHELL_ICON_TITLE_ID);
+                    } else if (si_rc == WKAL_SHELL_ICON_UNCHANGED) {
+                        installer_log("[WKALI] %s icon already up to date (or not yet installed).\n",
+                                      WKAL_SHELL_ICON_TITLE_ID);
+                    } else {
+                        installer_log("[WKALI] Warning: failed to sync %s icon (%d); app still installed.\n",
+                                      WKAL_SHELL_ICON_TITLE_ID, si_rc);
+                    }
+#endif
 #if (WKAL_DISPLAY_LOCATION > 0 || WKAL_SORT_PRIORITY > 0)
                     int hp_rc = wkal_home_placement_apply(WKAL_TITLE_ID,
                                                           WKAL_DISPLAY_LOCATION,
@@ -317,19 +335,6 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                     }
 #endif
                     write_nano_install_meta();
-#if WKAL_HAS_SHELL_ICON
-                    int si_rc = wkal_shell_icon_sync();
-                    if (si_rc == WKAL_SHELL_ICON_UPDATED) {
-                        installer_log("[WKALI] Synchronized %s homescreen/notification icon.\n",
-                                      WKAL_SHELL_ICON_TITLE_ID);
-                    } else if (si_rc == WKAL_SHELL_ICON_UNCHANGED) {
-                        installer_log("[WKALI] %s icon already up to date (or not yet installed).\n",
-                                      WKAL_SHELL_ICON_TITLE_ID);
-                    } else {
-                        installer_log("[WKALI] Warning: failed to sync %s icon (%d); app still installed.\n",
-                                      WKAL_SHELL_ICON_TITLE_ID, si_rc);
-                    }
-#endif
 #if WKAL_CONFIGURE_LOCAL_DNS
                     wkal_local_dns_result_t dns_res;
                     int dns_rc = wkal_local_dns_apply(&dns_res);
@@ -442,7 +447,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                 unsigned long destlen = entry->orig_size;
                 unsigned long sourcelen = entry->size;
                 int err = puff(decompressed, &destlen, entry->data, &sourcelen);
-                if (err != 0 || destlen != entry->orig_size) {
+                if (err != 0 || destlen != entry->orig_size || sourcelen != entry->size) {
                     installer_log("[HTTP] Inflate failed for %s (err=%d, got=%lu, exp=%u)\n",
                                   url, err, destlen, entry->orig_size);
                     free(decompressed);

@@ -28,6 +28,7 @@ typedef struct {
   uint8_t last_tail;
   int fail_sanity;
   int fail_spawn;
+  int stop_now;
 } mock_ctx_t;
 
 static mock_ctx_t g_ctx;
@@ -111,11 +112,16 @@ static void mock_log(const char *msg) {
   (void)msg;
 }
 
+static int mock_should_stop(void) {
+  return g_ctx.stop_now;
+}
+
 static const wkal_elfldr_ops_t mock_ops = {
     .sanity_check = mock_sanity,
     .spawn_elf = mock_spawn_elf,
     .spawn_self = mock_spawn_self,
     .log_msg = mock_log,
+    .should_stop = mock_should_stop,
 };
 
 static void send_all(int fd, const void *buf, size_t len) {
@@ -330,6 +336,17 @@ static void test_file_uri_and_args(void) {
   free(filename);
   free(args);
 
+  /* Query-like parameters inside a #fragment must be ignored. */
+  assert(wkal_elfldr_parse_file_uri(
+             "file:/data/x.elf#frag?args=evil&pipe=0",
+             &path, &filename, &args, &pipe_enabled) == 0);
+  assert(strcmp(path, "/data/x.elf") == 0);
+  assert(strcmp(args, "") == 0);
+  assert(pipe_enabled == 1);
+  free(path);
+  free(filename);
+  free(args);
+
   /* Rejected URI forms */
   const char *bad_uris[] = {
       "http://127.0.0.1/a.elf",
@@ -414,6 +431,16 @@ static void test_socket_elf_and_self(void) {
   self_buf[sizeof(self_buf) - 1] = 0x5E;
   assert(wkal_elfldr_validate_self_buf(self_buf, sizeof(self_buf)) == 0);
   assert(wkal_elfldr_validate_self_buf(self_buf, sizeof(self_buf) - 1) == -1);
+  /* header_size + meta_size exceeding head.file_size must fail even when
+   * trailing bytes make len larger than head.file_size. */
+  uint8_t padded_self[256];
+  memset(padded_self, 0, sizeof(padded_self));
+  memcpy(padded_self, self_buf, sizeof(self_buf));
+  uint16_t bad_hdr_sz = 120;
+  uint16_t bad_meta_sz = 32; /* 152 > file_size(128) although < len(256) */
+  memcpy(padded_self + 12, &bad_hdr_sz, 2);
+  memcpy(padded_self + 14, &bad_meta_sz, 2);
+  assert(wkal_elfldr_validate_self_buf(padded_self, sizeof(padded_self)) == -1);
   assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
   send_all(sv[1], self_buf, sizeof(self_buf));
   wkal_elfldr_handle_connection(sv[0], &mock_ops);
@@ -460,6 +487,36 @@ static void test_socket_elf_and_self(void) {
   bad_rela.r_info = R_X86_64_RELATIVE;
   memcpy(bad_elf + rsh->sh_offset, &bad_rela, sizeof(bad_rela));
   assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+
+  /* ET_EXEC with non-zero base (p_vaddr >= 0x400000) would overflow
+   * elfldr_load()'s base_mirror (sized virt_span) and must be rejected. */
+  bad_len = build_elf_shdr_at_end(bad_elf, sizeof(bad_elf), 0x14);
+  ((Elf64_Ehdr *)bad_elf)->e_type = ET_EXEC;
+  bad_ph = (Elf64_Phdr *)(bad_elf + sizeof(Elf64_Ehdr));
+  bad_ph->p_vaddr = 0x400000;
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+
+  /* ET_EXEC with p_vaddr = 0 but OOB R_X86_64_RELATIVE must also be rejected. */
+  bad_len = build_elf_shdr_at_end(bad_elf, sizeof(bad_elf), 0x15);
+  reh = (Elf64_Ehdr *)bad_elf;
+  reh->e_type = ET_EXEC;
+  rsh = (Elf64_Shdr *)(bad_elf + reh->e_shoff);
+  rsh->sh_type = SHT_RELA;
+  rsh->sh_size = sizeof(Elf64_Rela);
+  memset(&bad_rela, 0, sizeof(bad_rela));
+  bad_rela.r_offset = 0x4000; /* past virt_span - sizeof(intptr_t) */
+  bad_rela.r_info = R_X86_64_RELATIVE;
+  memcpy(bad_elf + rsh->sh_offset, &bad_rela, sizeof(bad_rela));
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+
+  /* should_stop() aborts stalled connections immediately without blocking. */
+  reset_ctx();
+  g_ctx.stop_now = 1;
+  assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+  wkal_elfldr_handle_connection(sv[0], &mock_ops);
+  close(sv[0]);
+  close(sv[1]);
+  assert(g_ctx.elf_spawns == 0 && g_ctx.self_spawns == 0);
 
   /* 6. Failed sanity_check must preserve client socket timeouts (not clear them). */
   reset_ctx();

@@ -20,16 +20,45 @@
 
 #include "shell_icon_sync.h"
 
+static int valid_title_id(const char *tid) {
+    if (!tid)
+        return 0;
+    for (int i = 0; i < 9; i++) {
+        unsigned char c = (unsigned char)tid[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+            return 0;
+    }
+    if (tid[9] != '\0')
+        return 0;
+    if (strncmp(tid, "NPXS", 4) == 0)
+        return 0;
+    return 1;
+}
+
 static int file_differs(const char *path, const uint8_t *expected, size_t size) {
-    struct stat st;
-    if (lstat(path, &st) != 0)
-        return 1;
-    if (!S_ISREG(st.st_mode) || st.st_size < 0 || (uint64_t)st.st_size != (uint64_t)size)
+    int open_flags = O_RDONLY;
+#ifdef O_NOFOLLOW
+    open_flags |= O_NOFOLLOW;
+#endif
+#ifdef O_CLOEXEC
+    open_flags |= O_CLOEXEC;
+#endif
+    int fd = open(path, open_flags);
+    if (fd < 0)
         return 1;
 
-    FILE *f = fopen(path, "rb");
-    if (!f)
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_size < 0 || (uint64_t)st.st_size != (uint64_t)size) {
+        close(fd);
         return 1;
+    }
+
+    FILE *f = fdopen(fd, "rb");
+    if (!f) {
+        close(fd);
+        return 1;
+    }
 
     uint8_t *buf = (uint8_t *)malloc(size);
     if (!buf) {
@@ -108,7 +137,7 @@ int wkal_shell_icon_sync_at(const char *apps_root,
                             const uint8_t *icon_data,
                             size_t icon_size,
                             wkal_shell_icon_register_fn register_fn) {
-    if (!apps_root || !title_id || strlen(title_id) != 9 ||
+    if (!apps_root || !valid_title_id(title_id) ||
         !icon_data || icon_size == 0) {
         return WKAL_SHELL_ICON_FAILED;
     }
@@ -152,7 +181,7 @@ int wkal_shell_icon_sync_at(const char *apps_root,
                               file_differs(meta_icon_path, icon_data, icon_size);
 
         if (app_needs_sync || meta_needs_sync) {
-            if (write_bytes(icon_path, icon_data, icon_size) != 0) {
+            if (app_needs_sync && write_bytes(icon_path, icon_data, icon_size) != 0) {
                 had_error = 1;
             } else {
                 updated = 1;
@@ -202,7 +231,8 @@ int wkal_shell_icon_sync_at(const char *apps_root,
             ".global " #name "_end\n"                                          \
             ".global " #name "_size\n"                                         \
             ".align 16\n" #name ":\n"                                          \
-            ".incbin \"" file "\"\n" #name "_end:\n" #name "_size:\n"          \
+            ".incbin \"" file "\"\n" #name "_end:\n"                           \
+            ".balign 8\n" #name "_size:\n"                                     \
             ".quad " #name "_end - " #name "\n"                                \
             ".previous\n");                                                    \
     extern const uint8_t name[];                                               \

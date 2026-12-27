@@ -297,11 +297,15 @@ int main(void) {
     rc = wkal_local_dns_apply_with_ops(&mock_ops, NULL);
     assert(rc == WKAL_LOCAL_DNS_ERR);
 
-    /* 9. Default host wkal_local_dns_apply(NULL) fails safely. */
+    /* 9. Default host wkal_local_dns_apply(NULL) fails safely, and NULL ops
+     *    populates non-zero regmgr_err/kernel_err so logs are unambiguous. */
     assert(wkal_local_dns_apply(NULL) == WKAL_LOCAL_DNS_ERR);
+    memset(&res, 0, sizeof(res));
+    assert(wkal_local_dns_apply_with_ops(NULL, &res) == WKAL_LOCAL_DNS_ERR);
+    assert(res.regmgr_err == -1 && res.kernel_err == -1);
 
     /* 10. Partial dlsym resolution (e.g. sceNetSetDnsInfoToKernel missing on old FW)
-     *     still updates RegMgr cleanly and reports PARTIAL. */
+     *     still updates RegMgr cleanly and reports PARTIAL with kernel_err=-1. */
     reset_mock();
     g.current_profile = 1;
     g.dns_flag[1] = 0;
@@ -311,6 +315,7 @@ int main(void) {
     assert(rc == WKAL_LOCAL_DNS_PARTIAL);
     assert(res.regmgr_status == WKAL_LOCAL_DNS_APPLIED);
     assert(res.kernel_status == WKAL_LOCAL_DNS_ERR);
+    assert(res.kernel_err == -1);
 
     /* 11. Fallback to legacy NET_IP_* keys when NET_COMMON_current_profile is
      *     missing or 0. */

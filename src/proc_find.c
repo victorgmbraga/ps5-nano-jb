@@ -28,12 +28,12 @@ uint8_t *wkal_sysctl_alloc(int *mib, unsigned int miblen, size_t *out_sz) {
     for (int attempt = 0; attempt < 6; attempt++) {
         if (cap == 0) {
             size_t probe = 0;
-            if (sysctl(mib, miblen, NULL, &probe, NULL, 0) != 0 || probe == 0) {
+            if (sysctl(mib, miblen, NULL, &probe, NULL, 0) != 0) {
                 if (errno == EINTR)
                     continue;
                 return NULL;
             }
-            if (probe > WKAL_PROC_SYSCTL_MAX_CAP)
+            if (probe == 0 || probe > WKAL_PROC_SYSCTL_MAX_CAP)
                 return NULL;
             size_t extra = (probe / 2u) + 65536u;
             cap = (extra > WKAL_PROC_SYSCTL_MAX_CAP - probe)

@@ -71,9 +71,9 @@ PS5_PAYLOAD_SDK ?= /opt/ps5-payload-sdk
 include \$(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
 
 CFLAGS += -Wall -Werror -O1
-STUB_CC := \$(PS5_PAYLOAD_SDK)/bin/clang
-STUB_LD := \$(PS5_PAYLOAD_SDK)/bin/ld.lld
-STUB_CFLAGS := --target=x86_64-sie-ps5 -fPIC -fvisibility=hidden -Os -Wall -Werror \\
+STUB_CC := \$(if \$(wildcard \$(PS5_PAYLOAD_SDK)/bin/clang),\$(PS5_PAYLOAD_SDK)/bin/clang,clang)
+STUB_LD := \$(if \$(wildcard \$(PS5_PAYLOAD_SDK)/bin/ld.lld),\$(PS5_PAYLOAD_SDK)/bin/ld.lld,ld.lld)
+STUB_CFLAGS := --target=x86_64-sie-ps5 -ffreestanding -fPIC -fvisibility=hidden -Os -Wall -Werror \\
                -fno-stack-protector -fno-jump-tables -fno-builtin \\
                -fno-asynchronous-unwind-tables
 EXTRA_RUNNER_OBJS := ${EXTRA_RUNNER_OBJS}

@@ -89,6 +89,8 @@ int wkal_local_dns_apply_with_ops(const wkal_local_dns_ops_t *ops,
     res.kernel_status = WKAL_LOCAL_DNS_ERR;
 
     if (!ops) {
+        res.regmgr_err = -1;
+        res.kernel_err = -1;
         if (out) *out = res;
         return WKAL_LOCAL_DNS_ERR;
     }
@@ -128,6 +130,8 @@ int wkal_local_dns_apply_with_ops(const wkal_local_dns_ops_t *ops,
         } else {
             res.regmgr_err = -1;
         }
+    } else {
+        res.regmgr_err = -1;
     }
 
     /* 2. Immediate system-wide kernel DNS update (no reboot or reconnect). */
@@ -168,6 +172,8 @@ int wkal_local_dns_apply_with_ops(const wkal_local_dns_ops_t *ops,
                 res.kernel_err = rc_set;
             }
         }
+    } else {
+        res.kernel_err = -1;
     }
 
     if (out) *out = res;

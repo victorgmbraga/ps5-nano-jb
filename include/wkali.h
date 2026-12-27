@@ -64,6 +64,7 @@ void wkal_action_unlock(void);
 int64_t wkal_monotonic_ms(void);
 int64_t wkal_http_last_activity_ms(void);
 int wkal_install_in_progress(void);
+int wkal_sigterm_received(void);
 
 /* Native platform helpers are owned by remote-loader. */
 #include "installer_support.h"

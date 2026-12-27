@@ -23,9 +23,15 @@ GITHUB_API = "https://api.github.com"
 RE_VERSIONED_ASSET = re.compile(
     r"^(?P<prefix>.+?[-_])(?P<v>v?)\d+(?:\.\d+)*(?:[-._A-Za-z0-9]*)?(?P<ext>\.[^.]+)$"
 )
+RE_PRERELEASE_TAG = re.compile(r"(?:^|[-._\d])(?:alpha|beta|rc|pre|dev)(?:$|[-._\d])", re.IGNORECASE)
+RE_HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
-def _fetch_releases(repo, token="", per_page=10, attempts=3):
+def is_prerelease_tag(tag):
+    return bool(RE_PRERELEASE_TAG.search(str(tag or "")))
+
+
+def _fetch_releases(repo, token="", per_page=30, attempts=3):
     url = f"{GITHUB_API}/repos/{repo}/releases?per_page={per_page}"
     headers = {
         "Accept": "application/vnd.github+json",
@@ -52,8 +58,10 @@ def _fetch_releases(repo, token="", per_page=10, attempts=3):
 
 def _extract_sha256(asset):
     digest = str(asset.get("digest") or "").strip().lower()
-    if digest.startswith("sha256:") and len(digest) == 71:
-        return digest.split(":", 1)[1]
+    if digest.startswith("sha256:"):
+        hex_part = digest.split(":", 1)[1]
+        if RE_HEX64.match(hex_part):
+            return hex_part
     return ""
 
 
@@ -70,7 +78,7 @@ def _versioned_asset_pattern(expected_asset):
     return re.compile(rf"^{prefix}{v_opt}\d+(?:\.\d+)*(?:[-._A-Za-z0-9]*)?{ext}$")
 
 
-def select_release_asset(releases, expected_asset, archive_member=""):
+def select_release_asset(releases, expected_asset, archive_member="", include_prereleases=True):
     """Pick the newest non-draft release containing the expected asset.
 
     Matching order per release:
@@ -87,6 +95,8 @@ def select_release_asset(releases, expected_asset, archive_member=""):
 
     for rel in releases:
         if rel.get("draft"):
+            continue
+        if rel.get("prerelease") and not include_prereleases:
             continue
         assets = rel.get("assets") or []
         for asset in assets:
@@ -115,7 +125,7 @@ def select_release_asset(releases, expected_asset, archive_member=""):
     return None, None
 
 
-def compare_profile_release(profile, releases, payload=None):
+def compare_profile_release(profile, releases, payload=None, include_prereleases=False):
     payload = payload or profile["payload"]
     has_multiple = (
         len(profile.get("payloads") or []) > 1
@@ -127,7 +137,35 @@ def compare_profile_release(profile, releases, payload=None):
         else profile["id"]
     )
     archive_member = str(payload.get("archive_member") or "")
-    rel, asset = select_release_asset(releases, payload["asset"], archive_member=archive_member)
+    pinned_idx = None
+    pinned_is_pre = False
+    for idx, rel_item in enumerate(releases):
+        if str(rel_item.get("tag_name") or "") == payload["tag"]:
+            pinned_idx = idx
+            pinned_is_pre = bool(rel_item.get("prerelease"))
+            break
+
+    allow_pre = include_prereleases or is_prerelease_tag(payload.get("tag")) or pinned_is_pre
+    rel, asset = select_release_asset(
+        releases,
+        payload["asset"],
+        archive_member=archive_member,
+        include_prereleases=allow_pre,
+    )
+    if rel is not None and pinned_idx is not None:
+        matched_idx = next((idx for idx, r in enumerate(releases) if r is rel), None)
+        if matched_idx is not None and matched_idx > pinned_idx:
+            # Never downgrade to a release older than the currently pinned tag.
+            pinned_rel, pinned_asset = select_release_asset(
+                [releases[pinned_idx]],
+                payload["asset"],
+                archive_member=archive_member,
+                include_prereleases=True,
+            )
+            if pinned_rel and pinned_asset:
+                rel, asset = pinned_rel, pinned_asset
+            else:
+                rel, asset = None, None
     if not rel or not asset:
         return {
             "profile": label,

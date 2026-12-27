@@ -360,6 +360,24 @@ static void test_optional_failure_and_corrupt_inflate(void) {
   };
   assert(wkal_runner_execute(trunc_raw, 1, &mock_ops) == 0);
   assert(g_state.spawn_count == 0);
+
+  /* Missing process_name must fail safely instead of dereferencing NULL */
+  reset_state();
+  const wkal_payload_asset_t no_proc[1] = {
+      {
+          .name = "missing-proc",
+          .process_name = "",
+          .data = fixture_dns_raw,
+          .stored_size = sizeof(fixture_dns_raw),
+          .orig_size = sizeof(fixture_dns_raw),
+          .compressed = 0,
+          .deduplicate = 1,
+          .required = 1,
+      },
+  };
+  assert(wkal_runner_all_running(no_proc, 1, &mock_ops) == 0);
+  assert(wkal_runner_execute(no_proc, 1, &mock_ops) == 0);
+  assert(g_state.spawn_count == 0);
 }
 
 static void test_execute_ex_reports_failed_name_and_verify_without_retry(void) {

@@ -100,6 +100,17 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Cache downloaded payloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/deps/*/*.elf
+            build/deps/*/*.sha256
+            build/deps/sqlite/sqlite3.c
+            build/deps/sqlite/sqlite3.h
+            !build/deps/*/*-launcher.elf
+          key: payload-deps-${{ hashFiles('profiles/*.json', 'tools/download_sqlite.sh') }}
+
       - name: Run offline and native helper tests
         run: |
           bash -n build_release.sh tools/*.sh dns-host/*.sh
@@ -119,17 +130,6 @@ jobs:
           load: true
           cache-from: type=gha,scope=ps5-sdk
           cache-to: type=gha,mode=max,scope=ps5-sdk
-
-      - name: Cache downloaded payloads
-        uses: actions/cache@v4
-        with:
-          path: |
-            build/deps/*/*.elf
-            build/deps/*/*.sha256
-            build/deps/sqlite/sqlite3.c
-            build/deps/sqlite/sqlite3.h
-            !build/deps/*/*-launcher.elf
-          key: payload-deps-${{ hashFiles('profiles/*.json', 'tools/download_sqlite.sh') }}
 
       - name: Build Installer ELFs
         env:
@@ -237,13 +237,13 @@ jobs:
           fi
 
           elf_files=()
-          if [[ -f release-assets/manifest.json ]]; then
-            elf_files+=("release-assets/manifest.json")
-          fi
           while IFS=$'\t' read -r _profile _app_name _title_id elf; do
             [[ -n "$elf" ]] || continue
             elf_files+=("release-assets/$elf")
           done < release-assets/manifest.tsv
+          if [[ -f release-assets/manifest.json ]]; then
+            elf_files+=("release-assets/manifest.json")
+          fi
 
           if [[ "${#elf_files[@]}" -eq 0 ]]; then
             echo "Error: release-assets/manifest.tsv listed no ELF files." >&2
@@ -329,13 +329,13 @@ jobs:
             "${DNS_USER}@${DNS_HOST}" < dns-site.tar.gz
 
           echo "Verifying live HTTPS response on ${DNS_HOST}..."
-          body="$(curl -fsSk --max-time 15 --resolve "manuals.playstation.net:443:${DNS_HOST}" https://manuals.playstation.net/)"
-          if ! grep -Fq "$TAG" <<< "$body"; then
+          body="$(curl -fsSk --max-time 15 --connect-to "manuals.playstation.net:443:${DNS_HOST}:443" https://manuals.playstation.net/)"
+          if ! grep -Fq -- "&middot; ${TAG}</p>" <<< "$body"; then
             echo "Error: live index.html on ${DNS_HOST} does not contain expected tag ${TAG}." >&2
             exit 1
           fi
 
-          headers="$(curl -fsSkI --max-time 15 --resolve "manuals.playstation.net:443:${DNS_HOST}" https://manuals.playstation.net/run/shared/dns-nano-jb-launcher.elf)"
+          headers="$(curl -fsSkI --max-time 15 --connect-to "manuals.playstation.net:443:${DNS_HOST}:443" https://manuals.playstation.net/run/shared/dns-nano-jb-launcher.elf)"
           actual_size="$(awk 'tolower($1)=="content-length:" {gsub(/\r/,"",$2); print $2}' <<< "$headers")"
           if [[ "$actual_size" != "$EXPECTED_LAUNCHER_SIZE" ]]; then
             echo "Error: live launcher Content-Length (${actual_size:-empty}) != expected (${EXPECTED_LAUNCHER_SIZE})." >&2

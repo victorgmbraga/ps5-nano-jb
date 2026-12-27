@@ -128,4 +128,12 @@ int32_t wkal_sh_select_shellui_pid(const struct wkal_sh_pid_cand *cands,
 
 #ifndef WKAL_SHELLUI_HIDE_HOST_TEST
 enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id);
+
+/*
+ * Trigger ReactApplicationSceneManager.ReloadApp("NPXS40002") inside SceShellUI
+ * without installing or modifying any BuildWhereClause hide hooks. If a
+ * shellui_hide stub is already mapped, invokes its reload entry point directly;
+ * otherwise maps a temporary stub, triggers ReloadApp, and unmaps it cleanly.
+ */
+enum wkal_shellui_hide_status wkal_shellui_reload_home(void);
 #endif

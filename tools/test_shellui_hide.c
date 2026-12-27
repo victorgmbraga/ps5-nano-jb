@@ -150,6 +150,10 @@ static void test_prologues_and_trampolines(void) {
   assert(wkal_sh_measure_safe_prologue(jmp, 15) == 0);
 
   uint8_t tramp[64];
+  /* NULL orig_bytes must fail safely without UB (all int3 fill) */
+  wkal_sh_build_trampoline(tramp, NULL, 15, (uintptr_t)0x81ee5cd2fULL);
+  assert(tramp[0] == 0xcc && tramp[63] == 0xcc);
+
   wkal_sh_build_trampoline(tramp, app_pro, 15, (uintptr_t)0x81ee5cd2fULL);
   assert(memcmp(tramp, app_pro, 15) == 0);
   assert(tramp[15] == 0x48 && tramp[16] == 0xb8);

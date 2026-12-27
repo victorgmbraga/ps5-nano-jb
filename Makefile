@@ -172,9 +172,13 @@ registry: version page
 	cp -R build/autoloader/. $(STAGE)/app/$(BUILD_VERSION)/
 	$(PYTHON) tools/gen_file_registry.py $(STAGE) $(word 1,$(REGISTRY)) $(word 2,$(REGISTRY))
 
-$(SQLITE_C) $(SQLITE_H): tools/download_sqlite.sh
+$(SQLITE_C): tools/download_sqlite.sh
 	./tools/download_sqlite.sh
 	@test -s $(SQLITE_C) && test -s $(SQLITE_H)
+
+$(SQLITE_H): $(SQLITE_C)
+	@test -s $@ || ./tools/download_sqlite.sh
+	@test -s $@
 
 $(SQLITE_OBJ): $(SQLITE_C) $(SQLITE_H)
 	@mkdir -p $(dir $@)
@@ -192,6 +196,6 @@ dev: page
 clean:
 	rm -rf $(STAGE) build/autoloader build/launcher build/icons $(COMPANION_BUILD)
 	rm -f $(ELF) $(REGISTRY) $(SQLITE_OBJ) include/wkali_version.h $(PROFILE_HEADER) $(PROFILE_MK) \
-	      assets/param.json $(ICONS) frontend/installer-page/logo.svg $(PAYLOAD_LAUNCHER)
+	      assets/param.json $(ICONS) frontend/installer-page/logo.svg $(PAYLOAD_LAUNCHER) build/deps/*/*-launcher.elf
 
 .PHONY: all profile version print-version test test-native icons payload-deps page registry dev clean

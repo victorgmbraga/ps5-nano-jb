@@ -14,8 +14,10 @@ the adjacent uint32 length field.
 """
 
 import argparse
+import os
 import struct
 import sys
+import tempfile
 import zlib
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -191,8 +193,20 @@ def main(argv=None):
         with open(args.icon_png, "rb") as f:
             png_bytes = f.read()
         patched, info = patch_elf_icon_bytes(elf_bytes, png_bytes)
-        with open(args.elf_out, "wb") as f:
-            f.write(patched)
+        out_dir = os.path.dirname(os.path.abspath(args.elf_out)) or "."
+        os.makedirs(out_dir, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".patch_elf_icon_", suffix=".tmp", dir=out_dir)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(patched)
+            os.chmod(tmp_path, 0o644)
+            os.replace(tmp_path, args.elf_out)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
     except (OSError, IconPatchError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

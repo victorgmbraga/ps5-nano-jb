@@ -17,6 +17,7 @@ def compile_and_run(compiler, directory, name, extra_flags=()):
             compiler,
             "-D_GNU_SOURCE",
             "-Wall",
+            "-Wextra",
             "-Werror",
             *extra_flags,
             "-I" + os.path.join(ROOT, "include"),

@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +20,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "elfldr_loopback.h"
@@ -74,11 +76,57 @@ static void write_err(int fd, const char *msg) {
   }
 }
 
-static int recv_exact(int fd, void *buf, size_t len) {
+static int64_t monotonic_ms(void) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+    return 0;
+  }
+  return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000L);
+}
+
+static int wait_fd_readable(int fd, int64_t deadline_ms,
+                            const wkal_elfldr_ops_t *ops) {
+  for (;;) {
+    if (ops && ops->should_stop && ops->should_stop()) {
+      errno = EINTR;
+      return -1;
+    }
+    int64_t now = monotonic_ms();
+    int64_t rem = deadline_ms - now;
+    if (rem <= 0) {
+      errno = ETIMEDOUT;
+      return -1;
+    }
+    int timeout_ms = (rem > (int64_t)INT_MAX) ? INT_MAX : (int)rem;
+    struct pollfd pfd;
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    int r = poll(&pfd, 1, timeout_ms);
+    if (r < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return -1;
+    }
+    if (r == 0) {
+      errno = ETIMEDOUT;
+      return -1;
+    }
+    return 0;
+  }
+}
+
+static int recv_exact_deadline(int fd, void *buf, size_t len,
+                               int64_t deadline_ms,
+                               const wkal_elfldr_ops_t *ops) {
   uint8_t *p = (uint8_t *)buf;
   size_t off = 0;
 
   while (off < len) {
+    if (wait_fd_readable(fd, deadline_ms, ops) != 0) {
+      return -1;
+    }
     ssize_t n = recv(fd, p + off, len - off, 0);
     if (n < 0) {
       if (errno == EINTR) {
@@ -93,19 +141,6 @@ static int recv_exact(int fd, void *buf, size_t len) {
     off += (size_t)n;
   }
   return 0;
-}
-
-static int recv_peek_exact(int fd, void *buf, size_t len) {
-  for (;;) {
-    ssize_t n = recv(fd, buf, len, MSG_PEEK | MSG_WAITALL);
-    if (n < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      return -1;
-    }
-    return ((size_t)n == len) ? 0 : -1;
-  }
 }
 
 static uint32_t read_u32_le(const uint8_t b[4]) {
@@ -199,15 +234,14 @@ static char *uri_decode_checked(const char *src, size_t len) {
   return out;
 }
 
-static int extract_query_param(const char *uri,
+static int extract_query_param(const char *query,
                                const char *name,
                                char **out_val) {
   *out_val = NULL;
-  const char *q = strchr(uri, '?');
-  if (!q) {
+  if (!query || query[0] != '?') {
     return 0;
   }
-  q++;
+  const char *q = query + 1;
   size_t name_len = strlen(name);
 
   while (*q && *q != '#') {
@@ -299,7 +333,7 @@ int wkal_elfldr_parse_file_uri(const char *uri,
   }
 
   char *args = NULL;
-  int args_rc = extract_query_param(uri, "args", &args);
+  int args_rc = (*path_end == '?') ? extract_query_param(path_end, "args", &args) : 0;
   if (args_rc < 0) {
     free(filename);
     free(path);
@@ -315,7 +349,7 @@ int wkal_elfldr_parse_file_uri(const char *uri,
   }
 
   char *pipe_val = NULL;
-  int pipe_rc = extract_query_param(uri, "pipe", &pipe_val);
+  int pipe_rc = (*path_end == '?') ? extract_query_param(path_end, "pipe", &pipe_val) : 0;
   if (pipe_rc < 0) {
     free(args);
     free(filename);
@@ -408,6 +442,9 @@ int wkal_elfldr_split_args(const char *args, char **argv_out, size_t max_args) {
     if (!decoded) {
       for (size_t j = 0; j < i; j++) {
         free(argv_out[j]);
+        argv_out[j] = NULL;
+      }
+      for (size_t j = i; j < argc; j++) {
         argv_out[j] = NULL;
       }
       free(buf);
@@ -585,9 +622,11 @@ int wkal_elfldr_validate_elf_buf(const uint8_t *buf, size_t len) {
   if (virt_span == 0 || virt_span > (uint64_t)WKAL_ELFLDR_MAX_VIRTUAL_SIZE) {
     return -1;
   }
-  /* elfldr_load() copies PT_LOAD at base_mirror + p_vaddr, so ET_DYN segments
-   * and R_X86_64_RELATIVE offsets must stay within [0, virt_span). */
-  if (ehdr.e_type == ET_DYN && max_vaddr > virt_span) {
+  /* elfldr_load() allocates base_mirror of size virt_span and indexes both
+   * PT_LOAD segments (base_mirror + p_vaddr) and R_X86_64_RELATIVE relocations
+   * (base_mirror + r_offset) without subtracting min_vaddr, regardless of
+   * e_type (ET_DYN or ET_EXEC). Enforce [0, virt_span) unconditionally. */
+  if (max_vaddr > virt_span) {
     return -1;
   }
 
@@ -615,12 +654,7 @@ int wkal_elfldr_validate_elf_buf(const uint8_t *buf, size_t len) {
           Elf64_Rela rela;
           memcpy(&rela, buf + sh.sh_offset + j * sizeof(rela), sizeof(rela));
           if ((rela.r_info & 0xffffffffull) == R_X86_64_RELATIVE) {
-            if (ehdr.e_type == ET_DYN) {
-              if (rela.r_offset > virt_span - sizeof(intptr_t)) {
-                return -1;
-              }
-            } else if (rela.r_offset < aligned_min ||
-                       rela.r_offset > aligned_max - sizeof(intptr_t)) {
+            if (rela.r_offset > virt_span - sizeof(intptr_t)) {
               return -1;
             }
           }
@@ -648,18 +682,23 @@ int wkal_elfldr_validate_self_buf(const uint8_t *buf, size_t len) {
       head.file_size > (uint64_t)len) {
     return -1;
   }
-  if ((size_t)head.header_size > len ||
-      (size_t)head.meta_size > len - (size_t)head.header_size) {
+  if ((uint64_t)head.header_size > head.file_size ||
+      (uint64_t)head.meta_size > head.file_size - (uint64_t)head.header_size) {
     return -1;
   }
   return 0;
 }
 
-int wkal_elfldr_read_elf_fd(int fd,
-                            size_t max_size,
-                            uint8_t **out_buf,
-                            size_t *out_size) {
-  if (fd < 0 || !out_buf || !out_size || max_size < sizeof(Elf64_Ehdr)) {
+static int read_elf_fd_internal(int fd,
+                                const uint8_t *prefix,
+                                size_t prefix_len,
+                                size_t max_size,
+                                int64_t deadline_ms,
+                                const wkal_elfldr_ops_t *ops,
+                                uint8_t **out_buf,
+                                size_t *out_size) {
+  if (fd < 0 || !out_buf || !out_size || max_size < sizeof(Elf64_Ehdr) ||
+      prefix_len > sizeof(Elf64_Ehdr)) {
     errno = EINVAL;
     return -1;
   }
@@ -667,7 +706,12 @@ int wkal_elfldr_read_elf_fd(int fd,
   *out_size = 0;
 
   Elf64_Ehdr ehdr;
-  if (recv_exact(fd, &ehdr, sizeof(ehdr)) != 0) {
+  if (prefix_len > 0) {
+    memcpy(&ehdr, prefix, prefix_len);
+  }
+  if (prefix_len < sizeof(ehdr) &&
+      recv_exact_deadline(fd, (uint8_t *)&ehdr + prefix_len,
+                          sizeof(ehdr) - prefix_len, deadline_ms, ops) != 0) {
     return -1;
   }
 
@@ -724,7 +768,8 @@ int wkal_elfldr_read_elf_fd(int fd,
 
   memcpy(buf, &ehdr, sizeof(ehdr));
   if (initial_size > sizeof(ehdr)) {
-    if (recv_exact(fd, buf + sizeof(ehdr), initial_size - sizeof(ehdr)) != 0) {
+    if (recv_exact_deadline(fd, buf + sizeof(ehdr), initial_size - sizeof(ehdr),
+                            deadline_ms, ops) != 0) {
       free(buf);
       return -1;
     }
@@ -777,7 +822,8 @@ int wkal_elfldr_read_elf_fd(int fd,
       return -1;
     }
     buf = grown;
-    if (recv_exact(fd, buf + initial_size, total_end - initial_size) != 0) {
+    if (recv_exact_deadline(fd, buf + initial_size, total_end - initial_size,
+                            deadline_ms, ops) != 0) {
       free(buf);
       return -1;
     }
@@ -788,11 +834,25 @@ int wkal_elfldr_read_elf_fd(int fd,
   return 0;
 }
 
-int wkal_elfldr_read_self_fd(int fd,
-                             size_t max_size,
-                             uint8_t **out_buf,
-                             size_t *out_size) {
-  if (fd < 0 || !out_buf || !out_size || max_size < sizeof(wkal_self_head_t)) {
+int wkal_elfldr_read_elf_fd(int fd,
+                            size_t max_size,
+                            uint8_t **out_buf,
+                            size_t *out_size) {
+  int64_t deadline = monotonic_ms() + (int64_t)WKAL_ELFLDR_PAYLOAD_TIMEOUT_SEC * 1000;
+  return read_elf_fd_internal(fd, NULL, 0, max_size, deadline, NULL,
+                              out_buf, out_size);
+}
+
+static int read_self_fd_internal(int fd,
+                                 const uint8_t *prefix,
+                                 size_t prefix_len,
+                                 size_t max_size,
+                                 int64_t deadline_ms,
+                                 const wkal_elfldr_ops_t *ops,
+                                 uint8_t **out_buf,
+                                 size_t *out_size) {
+  if (fd < 0 || !out_buf || !out_size || max_size < sizeof(wkal_self_head_t) ||
+      prefix_len > sizeof(wkal_self_head_t)) {
     errno = EINVAL;
     return -1;
   }
@@ -800,7 +860,12 @@ int wkal_elfldr_read_self_fd(int fd,
   *out_size = 0;
 
   wkal_self_head_t head;
-  if (recv_peek_exact(fd, &head, sizeof(head)) != 0) {
+  if (prefix_len > 0) {
+    memcpy(&head, prefix, prefix_len);
+  }
+  if (prefix_len < sizeof(head) &&
+      recv_exact_deadline(fd, (uint8_t *)&head + prefix_len,
+                          sizeof(head) - prefix_len, deadline_ms, ops) != 0) {
     return -1;
   }
 
@@ -825,9 +890,13 @@ int wkal_elfldr_read_self_fd(int fd,
     return -1;
   }
 
-  if (recv_exact(fd, buf, size) != 0) {
-    free(buf);
-    return -1;
+  memcpy(buf, &head, sizeof(head));
+  if (size > sizeof(head)) {
+    if (recv_exact_deadline(fd, buf + sizeof(head), size - sizeof(head),
+                            deadline_ms, ops) != 0) {
+      free(buf);
+      return -1;
+    }
   }
 
   *out_buf = buf;
@@ -835,14 +904,36 @@ int wkal_elfldr_read_self_fd(int fd,
   return 0;
 }
 
-static int read_uri_line(int fd, char *out, size_t cap) {
-  if (!out || cap < 2) {
+int wkal_elfldr_read_self_fd(int fd,
+                             size_t max_size,
+                             uint8_t **out_buf,
+                             size_t *out_size) {
+  int64_t deadline = monotonic_ms() + (int64_t)WKAL_ELFLDR_PAYLOAD_TIMEOUT_SEC * 1000;
+  return read_self_fd_internal(fd, NULL, 0, max_size, deadline, NULL,
+                               out_buf, out_size);
+}
+
+static int read_uri_line(int fd, const uint8_t *prefix, size_t prefix_len,
+                         char *out, size_t cap, int64_t deadline_ms,
+                         const wkal_elfldr_ops_t *ops) {
+  if (!out || cap < 2 || prefix_len >= cap) {
     return -1;
   }
 
   size_t i = 0;
+  for (size_t k = 0; k < prefix_len; k++) {
+    unsigned char uc = prefix[k];
+    if (uc < 0x20u || uc == 0x7fu) {
+      return -1;
+    }
+    out[i++] = (char)uc;
+  }
+
   int saw_cr = 0;
   while (i + 1 < cap) {
+    if (wait_fd_readable(fd, deadline_ms, ops) != 0) {
+      return -1;
+    }
     char c = 0;
     ssize_t n = read(fd, &c, 1);
     if (n < 0) {
@@ -880,9 +971,14 @@ void wkal_elfldr_handle_connection(int fd, const wkal_elfldr_ops_t *ops) {
     return;
   }
 
+  int64_t start_ms = monotonic_ms();
+  int64_t header_deadline = start_ms + (int64_t)WKAL_ELFLDR_IO_TIMEOUT_SEC * 1000;
+  int64_t payload_deadline = start_ms + (int64_t)WKAL_ELFLDR_PAYLOAD_TIMEOUT_SEC * 1000;
+
   uint8_t magic_bytes[4];
-  if (recv_peek_exact(fd, magic_bytes, sizeof(magic_bytes)) != 0) {
-    proto_logf(ops, "elfldr-loopback: failed to peek payload magic");
+  if (recv_exact_deadline(fd, magic_bytes, sizeof(magic_bytes),
+                          header_deadline, ops) != 0) {
+    proto_logf(ops, "elfldr-loopback: failed to read payload magic");
     write_err(fd, "[elfldr.elf] Unknown payload format\r\n");
     return;
   }
@@ -910,7 +1006,8 @@ void wkal_elfldr_handle_connection(int fd, const wkal_elfldr_ops_t *ops) {
   if (kind == WKAL_ELFLDR_KIND_URI_FILE) {
     char uri[WKAL_ELFLDR_MAX_URI_LEN + 1];
     char *path = NULL;
-    if (read_uri_line(fd, uri, sizeof(uri)) != 0 ||
+    if (read_uri_line(fd, magic_bytes, sizeof(magic_bytes), uri, sizeof(uri),
+                      header_deadline, ops) != 0 ||
         wkal_elfldr_parse_file_uri(uri, &path, &filename, &args, &pipe_enabled) != 0 ||
         wkal_elfldr_read_file(path, WKAL_ELFLDR_MAX_PAYLOAD_SIZE, &buf, &len) != 0) {
       free(path);
@@ -922,7 +1019,9 @@ void wkal_elfldr_handle_connection(int fd, const wkal_elfldr_ops_t *ops) {
     }
     free(path);
   } else if (kind == WKAL_ELFLDR_KIND_ELF) {
-    if (wkal_elfldr_read_elf_fd(fd, WKAL_ELFLDR_MAX_PAYLOAD_SIZE, &buf, &len) != 0) {
+    if (read_elf_fd_internal(fd, magic_bytes, sizeof(magic_bytes),
+                             WKAL_ELFLDR_MAX_PAYLOAD_SIZE, payload_deadline,
+                             ops, &buf, &len) != 0) {
       proto_logf(ops, "elfldr-loopback: failed to read ELF payload");
       write_err(fd, "[elfldr.elf] Error reading ELF payload\r\n");
       return;
@@ -930,7 +1029,9 @@ void wkal_elfldr_handle_connection(int fd, const wkal_elfldr_ops_t *ops) {
     filename = strdup("payload.elf");
     args = strdup("");
   } else {
-    if (wkal_elfldr_read_self_fd(fd, WKAL_ELFLDR_MAX_PAYLOAD_SIZE, &buf, &len) != 0) {
+    if (read_self_fd_internal(fd, magic_bytes, sizeof(magic_bytes),
+                              WKAL_ELFLDR_MAX_PAYLOAD_SIZE, payload_deadline,
+                              ops, &buf, &len) != 0) {
       proto_logf(ops, "elfldr-loopback: failed to read SELF payload");
       write_err(fd, "[elfldr.elf] Error reading SELF payload\r\n");
       return;

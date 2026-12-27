@@ -3,10 +3,12 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "companion_install.h"
 
@@ -36,6 +38,18 @@ unsigned long wkal_companion_parse_version_num(const char *str) {
     return val;
 }
 
+static int version_is_prerelease(const char *str) {
+    if (!str || !str[0])
+        return 0;
+    if (str[0] == 'v' || str[0] == 'V')
+        str++;
+    if (!isdigit((unsigned char)str[0]))
+        return 0;
+    while (isdigit((unsigned char)*str))
+        str++;
+    return *str == '-';
+}
+
 static int valid_title_id(const char *tid) {
     if (!tid)
         return 0;
@@ -44,16 +58,24 @@ static int valid_title_id(const char *tid) {
         if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
             return 0;
     }
-    return tid[9] == '\0';
+    if (tid[9] != '\0')
+        return 0;
+    if (strncmp(tid, "NPXS", 4) == 0)
+        return 0;
+    return 1;
 }
 
-int wkal_companion_should_install(const char *apps_root,
-                                  const char *title_id,
-                                  const char *expected_profile,
-                                  const char *expected_repo,
-                                  const char *bundled_tag) {
+/* Tri-state helper:
+ *  -1: invalid input or path truncation error
+ *   0: companion is installed and up to date
+ *   1: companion is missing, legacy, mismatched, or older and should install */
+static int companion_check_state(const char *apps_root,
+                                 const char *title_id,
+                                 const char *expected_profile,
+                                 const char *expected_repo,
+                                 const char *bundled_tag) {
     if (!apps_root || !valid_title_id(title_id))
-        return 0;
+        return -1;
 
     char param_path[320];
     char meta_path[320];
@@ -63,19 +85,34 @@ int wkal_companion_should_install(const char *apps_root,
                           apps_root, title_id);
     if (n_param <= 0 || (size_t)n_param >= sizeof(param_path) ||
         n_meta <= 0 || (size_t)n_meta >= sizeof(meta_path)) {
-        return 0;
+        return -1;
     }
 
     struct stat st;
     if (lstat(param_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
         return 1; /* Companion not installed yet or param.json is corrupt/empty */
 
-    if (lstat(meta_path, &st) != 0 || !S_ISREG(st.st_mode))
-        return 1; /* Legacy install without regular nano_meta.txt */
+    int open_flags = O_RDONLY;
+#ifdef O_NOFOLLOW
+    open_flags |= O_NOFOLLOW;
+#endif
+#ifdef O_CLOEXEC
+    open_flags |= O_CLOEXEC;
+#endif
+    int fd = open(meta_path, open_flags);
+    if (fd < 0)
+        return 1; /* Legacy install without nano_meta.txt or symlink rejected */
 
-    FILE *f = fopen(meta_path, "rb");
-    if (!f)
-        return 1; /* Legacy install without nano_meta.txt */
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return 1;
+    }
+
+    FILE *f = fdopen(fd, "rb");
+    if (!f) {
+        close(fd);
+        return 1;
+    }
 
     char buf[2048];
     size_t n = fread(buf, 1, sizeof(buf) - 1, f);
@@ -126,10 +163,25 @@ int wkal_companion_should_install(const char *apps_root,
     unsigned long inst_num = wkal_companion_parse_version_num(inst_version);
     if (inst_num == 0)
         return 1;
-    if (bundled_num > 0 && inst_num < bundled_num)
-        return 1; /* Upgrade older installed companion */
+    if (bundled_num > 0) {
+        if (inst_num < bundled_num)
+            return 1; /* Upgrade older installed companion */
+        if (inst_num == bundled_num &&
+            version_is_prerelease(inst_version) &&
+            !version_is_prerelease(bundled_tag))
+            return 1; /* Upgrade prerelease/dev/dirty build to final stable release */
+    }
 
     return 0; /* Already installed at same or newer version */
+}
+
+int wkal_companion_should_install(const char *apps_root,
+                                  const char *title_id,
+                                  const char *expected_profile,
+                                  const char *expected_repo,
+                                  const char *bundled_tag) {
+    return companion_check_state(apps_root, title_id, expected_profile,
+                                 expected_repo, bundled_tag) == 1 ? 1 : 0;
 }
 
 int wkal_companion_verify_installed(const char *apps_root,
@@ -137,21 +189,8 @@ int wkal_companion_verify_installed(const char *apps_root,
                                     const char *expected_profile,
                                     const char *expected_repo,
                                     const char *bundled_tag) {
-    if (!apps_root || !valid_title_id(title_id))
-        return 0;
-
-    char param_path[320];
-    int n = snprintf(param_path, sizeof(param_path), "%s/%s/sce_sys/param.json",
-                     apps_root, title_id);
-    if (n <= 0 || (size_t)n >= sizeof(param_path))
-        return 0;
-
-    struct stat st;
-    if (lstat(param_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
-        return 0;
-
-    return wkal_companion_should_install(apps_root, title_id, expected_profile,
-                                         expected_repo, bundled_tag) == 0 ? 1 : 0;
+    return companion_check_state(apps_root, title_id, expected_profile,
+                                 expected_repo, bundled_tag) == 0 ? 1 : 0;
 }
 
 #ifndef WKAL_COMPANION_HOST_TEST
@@ -228,7 +267,8 @@ int wkal_companion_install_if_needed(void) {
     unsigned long destlen = (unsigned long)elf_size;
     unsigned long sourcelen = (unsigned long)WKAL_COMPANION_STORED_SIZE;
     int zrc = puff(inflated, &destlen, wkal_companion_data, &sourcelen);
-    if (zrc != 0 || destlen != (unsigned long)elf_size) {
+    if (zrc != 0 || destlen != (unsigned long)elf_size ||
+        sourcelen != (unsigned long)WKAL_COMPANION_STORED_SIZE) {
         installer_log("[WKALI] Companion install: inflate failed (%d, got=%lu exp=%zu)\n",
                       zrc, destlen, elf_size);
         free(inflated);
@@ -245,7 +285,23 @@ int wkal_companion_install_if_needed(void) {
 
     char *const argv[] = {(char *)WKAL_COMPANION_THREAD_NAME, 0};
     signal(SIGCHLD, SIG_DFL);
-    pid_t child = elfldr_spawn(-1, argv, elf_ptr, elf_size);
+
+    /* Temporarily switch SIGTERM/SIGINT to SIG_DFL around elfldr_spawn() so a
+     * caught signal cannot EINTR kevent()/waitpid() and trigger free(stack) UAF
+     * on the RFMEM child stack, without leaving signals blocked/ignored across
+     * execve() in the spawned companion process. */
+    struct sigaction dfl, old_term, old_int;
+    memset(&dfl, 0, sizeof(dfl));
+    dfl.sa_handler = SIG_DFL;
+    sigemptyset(&dfl.sa_mask);
+    (void)sigaction(SIGTERM, &dfl, &old_term);
+    (void)sigaction(SIGINT, &dfl, &old_int);
+    pid_t child = -1;
+    if (!wkal_sigterm_received()) {
+        child = elfldr_spawn(-1, argv, elf_ptr, elf_size);
+    }
+    (void)sigaction(SIGTERM, &old_term, NULL);
+    (void)sigaction(SIGINT, &old_int, NULL);
     free(inflated);
 
     if (child <= 0) {
@@ -259,6 +315,7 @@ int wkal_companion_install_if_needed(void) {
     const unsigned int max_ticks = 180u * 5u; /* 180 s at 200 ms ticks */
     int exited = 0;
     int exit_ok = 0;
+    int aborted = 0;
     for (unsigned int tick = 0; tick < max_ticks; tick++) {
         int status = 0;
         pid_t w = waitpid(child, &status, WNOHANG);
@@ -279,12 +336,29 @@ int wkal_companion_install_if_needed(void) {
                 break;
             }
         }
+        if (wkal_sigterm_received()) {
+            aborted = 1;
+            break;
+        }
         usleep(200000);
     }
 
     if (!exited) {
-        installer_log("[WKALI] Companion %s timed out; killing pid %d\n",
-                      WKAL_COMPANION_THREAD_NAME, (int)child);
+        if (aborted) {
+            installer_log("[WKALI] Companion %s interrupted by shutdown signal; stopping pid %d\n",
+                          WKAL_COMPANION_THREAD_NAME, (int)child);
+            (void)kill(child, SIGTERM);
+            for (int t = 0; t < 15; t++) {
+                usleep(200000);
+                if (waitpid(child, NULL, WNOHANG) == child ||
+                    (kill(child, 0) != 0 && errno == ESRCH)) {
+                    break;
+                }
+            }
+        } else {
+            installer_log("[WKALI] Companion %s timed out; killing pid %d\n",
+                          WKAL_COMPANION_THREAD_NAME, (int)child);
+        }
         (void)kill(child, SIGKILL);
         usleep(100000);
         (void)waitpid(child, NULL, WNOHANG);

@@ -22,7 +22,9 @@ static int fail_ex_path_only = 0;
 static char last_module_path[256];
 
 static int user_init_calls = 0;
+static int fg_user_rc = 0;
 static int fg_user_value = 0x10000001;
+static int initial_user_rc = 0;
 static int initial_user_value = 0x20000002;
 
 static int ui_init_calls = 0;
@@ -123,12 +125,12 @@ int sceUserServiceInitialize(const void *params) {
 
 int sceUserServiceGetForegroundUser(int *userId) {
     *userId = fg_user_value;
-    return 0;
+    return fg_user_rc;
 }
 
 int sceUserServiceGetInitialUser(int *userId) {
     *userId = initial_user_value;
-    return 0;
+    return initial_user_rc;
 }
 
 static void reset_state(void) {
@@ -139,7 +141,9 @@ static void reset_state(void) {
     fail_ex_path_only = 0;
     last_module_path[0] = '\0';
     user_init_calls = 0;
+    fg_user_rc = 0;
     fg_user_value = 0x10000001;
+    initial_user_rc = 0;
     initial_user_value = 0x20000002;
     ui_init_calls = 0;
     ui_launch_calls = 0;
@@ -202,6 +206,23 @@ int main(void) {
     assert(wkal_close_browser() == 0);
     assert(ui_launch_calls == 1);
     assert(last_param.userId == 0x20000002u);
+
+    reset_state();
+    fg_user_rc = -1;
+    fg_user_value = 0x77777777;
+    add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
+    assert(wkal_close_browser() == 0);
+    assert(ui_launch_calls == 1);
+    assert(last_param.userId == 0x20000002u);
+
+    reset_state();
+    fg_user_rc = -1;
+    initial_user_rc = -1;
+    initial_user_value = 0x77777777;
+    add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
+    assert(wkal_close_browser() == 0);
+    assert(ui_launch_calls == 1);
+    assert(last_param.userId == 0u);
 
     reset_state();
     fg_user_value = (int)0x80000001u;

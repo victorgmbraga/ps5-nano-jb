@@ -37,4 +37,9 @@ int wkal_home_placement_apply_paths(const char *app_db_path,
 int wkal_home_placement_apply(const char *title_id,
                               int disp_location,
                               int sort_priority);
+
+/* Clear NPXS40002's fast-boot AsyncStorage query cache under a home root dir
+ * (e.g. /system_data/priv/home) so an in-place HomeUI reload reads app.db. */
+void wkal_home_clear_query_cache_dir(const char *home_priv_dir);
+void wkal_home_clear_query_cache(void);
 #endif

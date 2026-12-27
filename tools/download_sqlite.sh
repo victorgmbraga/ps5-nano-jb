@@ -47,17 +47,27 @@ os.makedirs(dest_dir, exist_ok=True)
 print(f"Downloading SQLite amalgamation from {SQLITE_URL}...")
 last_err = None
 blob = None
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not str(newurl).lower().startswith("https://"):
+            raise ValueError(f"Refusing non-HTTPS redirect target: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_HTTPS_OPENER = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
+
 for attempt in range(5):
     try:
         req = urllib.request.Request(
             SQLITE_URL, headers={"User-Agent": "ps5-nano-jb-build"}
         )
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with _HTTPS_OPENER.open(req, timeout=60) as resp:
             blob = resp.read()
         break
     except Exception as exc:
         last_err = exc
-        time.sleep(1 + attempt)
+        if attempt + 1 < 5:
+            time.sleep(1 + attempt)
 
 if blob is None:
     print(f"Error: failed to download SQLite amalgamation ({last_err}).", file=sys.stderr)

@@ -269,6 +269,7 @@ def main():
         con.execute("UPDATE CacheResourceData SET path='../outside.txt' WHERE id=3")
         con.execute("UPDATE CacheResourceData SET path='symdir/target.bin' WHERE id=6")
         con.execute("INSERT INTO DeletedCacheResources (path) VALUES ('evil_link.bin')")
+        con.execute("INSERT INTO DeletedCacheResources (path) VALUES ('ApplicationCache.db')")
         con.commit()
         con.close()
 

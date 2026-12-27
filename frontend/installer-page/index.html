@@ -22,6 +22,7 @@
   'use strict';
   var cache = window.applicationCache;
   var failed = false;
+  var exited = false;
   var downloading = false;
   var healing = false;
   var version = '[[VERSION_PLACEHOLDER]]';
@@ -86,6 +87,8 @@
   function exitFailed() {
     clearTimers();
     failed = true;
+    if (exited) return;
+    exited = true;
     action('/exit').catch(function () { });
     tryClose();
   }

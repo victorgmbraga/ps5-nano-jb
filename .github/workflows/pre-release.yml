@@ -18,6 +18,10 @@ on:
         type: string
         required: false
 
+concurrency:
+  group: pre-release-${{ inputs.profile || 'all' }}-${{ inputs.branch || 'main' }}
+  cancel-in-progress: false
+
 jobs:
   release:
     permissions:

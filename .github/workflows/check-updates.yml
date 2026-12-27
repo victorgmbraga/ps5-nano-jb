@@ -37,7 +37,7 @@ jobs:
             cat updates.md
           } >> "$GITHUB_STEP_SUMMARY"
 
-          has_updates="$(python3 -c 'import json; d=json.load(open("updates.json")); print("true" if any(r["update_available"] for r in d) else "false")')"
+          has_updates="$(python3 -c 'import json; d=json.load(open("updates.json", encoding="utf-8")); print("true" if any(r["update_available"] for r in d) else "false")')"
           echo "has_updates=$has_updates" >> "$GITHUB_OUTPUT"
 
       - name: Create or update tracking issue when updates are available

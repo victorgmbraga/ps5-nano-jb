@@ -7,21 +7,41 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 python3 - "$ROOT" <<'PY'
-import gzip
 import hashlib
 import io
 import json
 import os
 import sys
 import time
+import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 root = sys.argv[1]
 sys.path.insert(0, os.path.join(root, "tools"))
 from profile_config import load_profile
 
-github_token = os.environ.get("GITHUB_TOKEN", "").strip()
+github_token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+MAX_PAYLOAD_BYTES = 32 * 1024 * 1024
+MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not str(newurl).lower().startswith("https://"):
+            raise ValueError(f"Refusing non-HTTPS redirect target: {newurl}")
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None and req is not None:
+            old_host = urllib.parse.urlparse(req.full_url).netloc.lower()
+            new_host = urllib.parse.urlparse(str(newurl)).netloc.lower()
+            if old_host != new_host:
+                new_req.headers.pop("Authorization", None)
+                new_req.unredirected_hdrs.pop("Authorization", None)
+        return new_req
+
+
+_HTTPS_OPENER = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
 
 
 def sha256_of(path):
@@ -62,6 +82,8 @@ def fetch(url, attempts=5):
       - The CDN also intermittently closes connections before responding, so we
         retry with a short backoff.
     """
+    if not str(url).lower().startswith("https://"):
+        raise ValueError(f"Refusing non-HTTPS URL: {url}")
     last = None
     for i in range(attempts):
         headers = {
@@ -72,23 +94,54 @@ def fetch(url, attempts=5):
             headers["Authorization"] = f"Bearer {github_token}"
         req = urllib.request.Request(url, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                data = resp.read()
-                if resp.headers.get("Content-Encoding", "").lower() == "gzip":
-                    data = gzip.decompress(data)
-                return data
+            with _HTTPS_OPENER.open(req, timeout=60) as resp:
+                is_gzip = resp.headers.get("Content-Encoding", "").strip().lower() == "gzip"
+                decomp = zlib.decompressobj(16 + zlib.MAX_WBITS) if is_gzip else None
+                chunks = []
+                total_wire = 0
+                total_out = 0
+                while True:
+                    chunk = resp.read(1 << 16)
+                    if not chunk:
+                        break
+                    total_wire += len(chunk)
+                    if total_wire > MAX_DOWNLOAD_BYTES:
+                        raise ValueError(f"Download exceeds {MAX_DOWNLOAD_BYTES} bytes limit")
+                    if decomp is not None:
+                        out = decomp.decompress(chunk, MAX_DOWNLOAD_BYTES - total_out + 1)
+                        total_out += len(out)
+                        if total_out > MAX_DOWNLOAD_BYTES or decomp.unconsumed_tail:
+                            raise ValueError(f"Decompressed download exceeds {MAX_DOWNLOAD_BYTES} bytes limit")
+                        chunks.append(out)
+                    else:
+                        chunks.append(chunk)
+                if decomp is not None:
+                    tail = decomp.flush(MAX_DOWNLOAD_BYTES - total_out + 1)
+                    total_out += len(tail)
+                    if total_out > MAX_DOWNLOAD_BYTES:
+                        raise ValueError(f"Decompressed download exceeds {MAX_DOWNLOAD_BYTES} bytes limit")
+                    chunks.append(tail)
+                return b"".join(chunks)
+        except ValueError:
+            raise
         except Exception as exc:
             last = exc
-            time.sleep(1 + i)
+            if i + 1 < attempts:
+                time.sleep(1 + i)
     raise last
 
 
 def extract_zip_member(zip_bytes, archive_member):
     """Extract a single file from a verified .zip archive in memory."""
+    def _strip_dot_slash(p):
+        while p.startswith("./"):
+            p = p[2:]
+        return p
+
     try:
         with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
             infos = [info for info in zf.infolist() if not info.is_dir()]
-            exact = [info for info in infos if info.filename.lstrip("./") == archive_member]
+            exact = [info for info in infos if _strip_dot_slash(info.filename) == archive_member]
             if len(exact) == 1:
                 member = exact[0]
             else:
@@ -109,6 +162,12 @@ def extract_zip_member(zip_bytes, archive_member):
                         file=sys.stderr,
                     )
                     sys.exit(1)
+            if member.file_size > MAX_PAYLOAD_BYTES:
+                print(
+                    f"Error: archive member {archive_member!r} exceeds {MAX_PAYLOAD_BYTES} bytes.",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
             extracted = zf.read(member)
     except zipfile.BadZipFile as exc:
         print(f"Error: downloaded archive is not a valid zip file ({exc}).", file=sys.stderr)

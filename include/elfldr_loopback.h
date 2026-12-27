@@ -20,7 +20,8 @@
 #define WKAL_ELFLDR_MAX_VIRTUAL_SIZE (256u * 1024u * 1024u)
 #define WKAL_ELFLDR_MAX_URI_LEN      4096u
 #define WKAL_ELFLDR_MAX_ARGS         255u
-#define WKAL_ELFLDR_IO_TIMEOUT_SEC   15
+#define WKAL_ELFLDR_IO_TIMEOUT_SEC      15
+#define WKAL_ELFLDR_PAYLOAD_TIMEOUT_SEC 60
 
 /* Little-endian 4-byte stream magic numbers. */
 #define WKAL_ELFLDR_MAGIC_ELF        0x464C457Fu /* "\x7fELF" */
@@ -53,6 +54,7 @@ typedef struct {
   pid_t (*spawn_self)(int stdio_fd, char *const argv[], uint8_t *self,
                       size_t self_size);
   void (*log_msg)(const char *msg);
+  int (*should_stop)(void);
 } wkal_elfldr_ops_t;
 
 wkal_elfldr_kind_t wkal_elfldr_classify_magic(uint32_t magic);
