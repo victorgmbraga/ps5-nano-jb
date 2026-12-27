@@ -37,9 +37,10 @@ echo "Generated Corefile for ${SERVER_IP}"
 cert_matches_server() {
     [ -f certs/manuals.crt ] && [ -f certs/manuals.key ] || return 1
     openssl x509 -in certs/manuals.crt -noout -checkend 604800 >/dev/null 2>&1 || return 1
-    local san
+    local san escaped_ip
     san="$(openssl x509 -in certs/manuals.crt -noout -ext subjectAltName 2>/dev/null || true)"
-    grep -Fq "IP Address:${SERVER_IP}" <<< "$san" || return 1
+    escaped_ip="${SERVER_IP//./\\.}"
+    grep -Eq "(^|[^0-9.])IP Address:${escaped_ip}([^0-9.]|$)" <<< "$san" || return 1
     local crt_pub key_pub
     crt_pub="$(openssl x509 -in certs/manuals.crt -noout -pubkey 2>/dev/null || true)"
     key_pub="$(openssl pkey -in certs/manuals.key -pubout 2>/dev/null || true)"

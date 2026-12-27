@@ -625,8 +625,9 @@ int wkal_elfldr_validate_elf_buf(const uint8_t *buf, size_t len) {
   /* elfldr_load() allocates base_mirror of size virt_span and indexes both
    * PT_LOAD segments (base_mirror + p_vaddr) and R_X86_64_RELATIVE relocations
    * (base_mirror + r_offset) without subtracting min_vaddr, regardless of
-   * e_type (ET_DYN or ET_EXEC). Enforce [0, virt_span) unconditionally. */
-  if (max_vaddr > virt_span) {
+   * e_type (ET_DYN or ET_EXEC), and enters at base_addr + e_entry. Enforce
+   * [0, virt_span) unconditionally. */
+  if (max_vaddr > virt_span || ehdr.e_entry >= virt_span) {
     return -1;
   }
 

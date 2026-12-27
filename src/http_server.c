@@ -378,13 +378,19 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
             }
         }
     } else if (strcmp(url, ROUTE_EXIT) == 0) {
-        installer_log("[WKALI] Exit requested by client. Stopping server...\n");
-        resp = MHD_create_response_from_buffer(2, (void *)"OK",
-                                               MHD_RESPMEM_PERSISTENT);
-        if (resp)
-            MHD_add_response_header(resp, "Content-Type", "text/plain");
-        http_status = MHD_HTTP_OK;
-        atomic_store(&http_keep_running, 0);
+        if (atomic_load(&install_in_progress)) {
+            installer_log("[WKALI] Exit rejected while install is in progress.\n");
+            resp = make_text_response("Install in progress");
+            http_status = MHD_HTTP_CONFLICT;
+        } else {
+            installer_log("[WKALI] Exit requested by client. Stopping server...\n");
+            resp = MHD_create_response_from_buffer(2, (void *)"OK",
+                                                   MHD_RESPMEM_PERSISTENT);
+            if (resp)
+                MHD_add_response_header(resp, "Content-Type", "text/plain");
+            http_status = MHD_HTTP_OK;
+            atomic_store(&http_keep_running, 0);
+        }
     } else if (strcmp(url, ROUTE_CLEAR_WEBKIT_DATA) == 0) {
         if (atomic_load(&install_completed) || atomic_load(&install_in_progress)) {
             installer_log("[WKALI] Origin cache clear ignored while install is active or completed.\n");
@@ -439,6 +445,8 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                     if (!resp)
                         return MHD_NO;
                     http_status = MHD_HTTP_SERVICE_UNAVAILABLE;
+                    MHD_add_response_header(resp, "X-Content-Type-Options", "nosniff");
+                    MHD_add_response_header(resp, "Cache-Control", "no-store");
                     add_cors_headers(resp, origin);
                     enum MHD_Result ret = MHD_queue_response(conn, http_status, resp);
                     MHD_destroy_response(resp);
@@ -455,6 +463,8 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                     if (!resp)
                         return MHD_NO;
                     http_status = MHD_HTTP_INTERNAL_SERVER_ERROR;
+                    MHD_add_response_header(resp, "X-Content-Type-Options", "nosniff");
+                    MHD_add_response_header(resp, "Cache-Control", "no-store");
                     add_cors_headers(resp, origin);
                     enum MHD_Result ret = MHD_queue_response(conn, http_status, resp);
                     MHD_destroy_response(resp);

@@ -250,20 +250,34 @@ with open(out_path, "w", encoding="utf-8") as f:
 print(f"Rendered lightweight countdown {out_path} ({len(html)} bytes)")
 PY
 
-# Replace SITE_DIR only after staging succeeds completely.
-SITE_PREV="${SITE_DIR}.prev.$$"
-rm -rf "$SITE_PREV"
-if [ -e "$SITE_DIR" ]; then
-    mv "$SITE_DIR" "$SITE_PREV"
+# Swap contents inside SITE_DIR in place only after staging succeeds completely,
+# keeping SITE_DIR's inode intact if nginx already bind-mounts it.
+mkdir -p "$SITE_DIR"
+SITE_BACKUP="$WORK/site-backup"
+mkdir -p "$SITE_BACKUP"
+shopt -s dotglob nullglob
+old_items=("$SITE_DIR"/*)
+if [ "${#old_items[@]}" -gt 0 ]; then
+    if ! mv -- "${old_items[@]}" "$SITE_BACKUP"/; then
+        restore_items=("$SITE_BACKUP"/*)
+        if [ "${#restore_items[@]}" -gt 0 ]; then
+            mv -- "${restore_items[@]}" "$SITE_DIR"/ || true
+        fi
+        echo "Error: failed to back up existing site from $SITE_DIR" >&2
+        exit 1
+    fi
 fi
-if ! mv "$STAGE_SITE" "$SITE_DIR"; then
-    if [ -e "$SITE_PREV" ]; then
-        mv "$SITE_PREV" "$SITE_DIR" || true
+new_items=("$STAGE_SITE"/*)
+if ! mv -- "${new_items[@]}" "$SITE_DIR"/; then
+    rm -rf -- "$SITE_DIR"/*
+    restore_items=("$SITE_BACKUP"/*)
+    if [ "${#restore_items[@]}" -gt 0 ]; then
+        mv -- "${restore_items[@]}" "$SITE_DIR"/ || true
     fi
     echo "Error: failed to move staged site into $SITE_DIR" >&2
     exit 1
 fi
-rm -rf "$SITE_PREV"
+shopt -u dotglob nullglob
 
 echo "Built PS5 Nano JB DNS site (${RESOLVED_PROFILE_ID} ${TAG}) into $SITE_DIR:"
 du -sh "$SITE_DIR" "$RUN_DIR"

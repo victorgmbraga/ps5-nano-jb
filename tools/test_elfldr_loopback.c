@@ -469,6 +469,9 @@ static void test_socket_elf_and_self(void) {
   assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
 
   bad_len = build_elf_shdr_at_end(bad_elf, sizeof(bad_elf), 0x12);
+  ((Elf64_Ehdr *)bad_elf)->e_entry = 0x8000; /* past 16 KiB aligned virtual span */
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+  ((Elf64_Ehdr *)bad_elf)->e_entry = 0;
   Elf64_Phdr *bad_ph = (Elf64_Phdr *)(bad_elf + sizeof(Elf64_Ehdr));
   bad_ph->p_memsz = 16; /* < p_filesz (128) */
   assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);

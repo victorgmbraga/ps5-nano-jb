@@ -168,8 +168,23 @@ def extract_zip_member(zip_bytes, archive_member):
                     file=sys.stderr,
                 )
                 sys.exit(1)
-            extracted = zf.read(member)
-    except zipfile.BadZipFile as exc:
+            chunks = []
+            total = 0
+            with zf.open(member, "r") as stream:
+                while True:
+                    chunk = stream.read(1 << 16)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_PAYLOAD_BYTES:
+                        print(
+                            f"Error: archive member {archive_member!r} exceeds {MAX_PAYLOAD_BYTES} bytes.",
+                            file=sys.stderr,
+                        )
+                        sys.exit(1)
+                    chunks.append(chunk)
+            extracted = b"".join(chunks)
+    except (zipfile.BadZipFile, zlib.error) as exc:
         print(f"Error: downloaded archive is not a valid zip file ({exc}).", file=sys.stderr)
         sys.exit(1)
 

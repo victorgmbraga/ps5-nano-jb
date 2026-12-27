@@ -207,6 +207,9 @@ static void local_dns_init_ops_once(void) {
     memset(&local_dns_ops_cached, 0, sizeof(local_dns_ops_cached));
 
     void *h_reg = dlopen("libSceRegMgr.sprx", RTLD_LAZY);
+    if (!h_reg) {
+        h_reg = dlopen("/system/common/lib/libSceRegMgr.sprx", RTLD_LAZY);
+    }
     if (h_reg) {
         local_dns_ops_cached.reg_get_int = (int (*)(long, int *))dlsym(h_reg, "sceRegMgrGetInt");
         local_dns_ops_cached.reg_set_int = (int (*)(long, int))dlsym(h_reg, "sceRegMgrSetInt");
@@ -215,6 +218,9 @@ static void local_dns_init_ops_once(void) {
     }
 
     void *h_net = dlopen("libSceNet.sprx", RTLD_LAZY);
+    if (!h_net) {
+        h_net = dlopen("/system/common/lib/libSceNet.sprx", RTLD_LAZY);
+    }
     if (h_net) {
         local_dns_ops_cached.net_init = (int (*)(void))dlsym(h_net, "sceNetInit");
         local_dns_ops_cached.net_get_dns_info = (int (*)(void *, int))dlsym(h_net, "sceNetGetDnsInfo");

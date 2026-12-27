@@ -33,6 +33,7 @@ int main(void) {
   pid_t mypid = getpid();
   uint8_t caps[16];
   uint64_t authid;
+  intptr_t jaildir;
   intptr_t vnode;
   int ret;
 
@@ -42,6 +43,7 @@ int main(void) {
   }
 
   // backup my privileges
+  jaildir = kernel_get_proc_jaildir(mypid);
   if(!(vnode=kernel_get_proc_rootdir(mypid))) {
     LOG_PUTS("kernel_get_proc_rootdir failed");
     return -1;
@@ -68,7 +70,7 @@ int main(void) {
   }
 
   // restore my privileges
-  if(kernel_set_proc_jaildir(mypid, vnode)) {
+  if(kernel_set_proc_jaildir(mypid, jaildir)) {
     LOG_PUTS("kernel_set_proc_jaildir failed");
     ret = -1;
   }

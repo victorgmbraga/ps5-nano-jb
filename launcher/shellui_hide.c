@@ -1130,10 +1130,13 @@ static uint8_t *sh_sysctl_alloc(const int *mib, u_int miblen, size_t *out_sz) {
   for (int attempt = 0; attempt < 8; attempt++) {
     if (cap == 0) {
       size_t probe = 0;
-      if (sysctl(mib, miblen, NULL, &probe, NULL, 0) != 0 || probe == 0) {
+      if (sysctl(mib, miblen, NULL, &probe, NULL, 0) != 0) {
         if (errno == EINTR) {
           continue;
         }
+        return NULL;
+      }
+      if (probe == 0) {
         return NULL;
       }
       cap = wkal_sh_next_sysctl_cap(0, probe);
@@ -1571,6 +1574,13 @@ static int sh_write_and_verify(pid_t pid, uintptr_t addr, const uint8_t *bytes,
   return 0;
 }
 
+#define SH_BOOT_STATUS_PENDING 0x7fffffff
+
+/* Returns:
+ *   0  if ReloadApp ran and returned 0 (mapping idle after brief settle),
+ *   1  if ReloadApp ran and returned non-zero (mapping idle after brief settle),
+ *  -2  if injection failed before jumping to the stub (mapping never entered),
+ *  -1  if detach failed or ReloadApp did not finish before timeout (do NOT unmap). */
 static int sh_trigger_reload_attached(pid_t pid, uintptr_t mapping,
                                       const struct wkal_sh_stub_header *hdr,
                                       const struct reg *orig_reg) {
@@ -1598,11 +1608,11 @@ static int sh_trigger_reload_attached(pid_t pid, uintptr_t mapping,
   bs.args = shared_addr;
   bs.orig_rip = orig_reg->r_rip;
   bs.self_addr = shared_addr;
-  bs.status = -1;
+  bs.status = SH_BOOT_STATUS_PENDING;
 
   if (sh_pt_copyin(pid, &bs, shared_addr, sizeof(bs)) != 0) {
     (void)sh_pt_detach(pid);
-    return -1;
+    return -2;
   }
 
   struct reg launch = *orig_reg;
@@ -1610,24 +1620,27 @@ static int sh_trigger_reload_attached(pid_t pid, uintptr_t mapping,
   launch.r_rdi = shared_addr;
   if (sh_ptrace(PT_SETREGS, pid, (caddr_t)&launch, 0) != 0) {
     (void)sh_pt_detach(pid);
-    return -1;
+    return -2;
   }
   if (sh_pt_detach(pid) != 0) {
     return -1;
   }
 
-  int32_t st = -1;
+  int32_t st = SH_BOOT_STATUS_PENDING;
   for (int i = 0; i < 100; i++) {
     if (kernel_proc_copyout(pid, (intptr_t)(shared_addr + WKAL_SH_BOOT_STATUS),
                             &st, sizeof(st)) != 0) {
-      break;
+      return -1;
     }
-    if (st != -1) {
+    if (st != SH_BOOT_STATUS_PENDING) {
       break;
     }
     usleep(50000);
   }
-  return st == 0 ? 0 : -1;
+  if (st == 0) {
+    return 0;
+  }
+  return (st == SH_BOOT_STATUS_PENDING) ? -1 : 1;
 }
 
 static int sh_read_remote_reload_stub(pid_t pid, uintptr_t mapping,
@@ -1760,12 +1773,17 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
     }
     uint32_t one = 1u;
     enum wkal_shellui_hide_status res = WKAL_SH_ERROR;
-    if (kernel_proc_copyin(pid, title_id, (intptr_t)tid_addr, 10u) == 0 &&
-        kernel_proc_copyin(pid, &one, (intptr_t)act_addr, sizeof(one)) == 0) {
-      struct reg orig_reg;
-      if (sh_attach_at_evf_wait(pid, &evf, 5000, &orig_reg) == 0 &&
-          sh_trigger_reload_attached(pid, existing, &remote_hdr, &orig_reg) == 0) {
-        res = WKAL_SH_ALREADY_ACTIVE;
+    struct reg orig_reg;
+    if (sh_attach_at_evf_wait(pid, &evf, 5000, &orig_reg) == 0) {
+      /* Update title_id and active while SceShellUI is stopped so concurrent
+       * threads cannot observe a half-written title_id during BuildWhereClause. */
+      if (kernel_proc_copyin(pid, title_id, (intptr_t)tid_addr, 10u) == 0 &&
+          kernel_proc_copyin(pid, &one, (intptr_t)act_addr, sizeof(one)) == 0) {
+        if (sh_trigger_reload_attached(pid, existing, &remote_hdr, &orig_reg) == 0) {
+          res = WKAL_SH_ALREADY_ACTIVE;
+        }
+      } else {
+        (void)sh_pt_detach(pid);
       }
     }
     sh_restore_debug_creds(&creds);
@@ -2204,7 +2222,8 @@ enum wkal_shellui_hide_status wkal_shellui_reload_home(void) {
       continue;
     }
 
-    if (sh_trigger_reload_attached(pid, mapping, hdr, &orig_reg) == 0) {
+    int trig_rc = sh_trigger_reload_attached(pid, mapping, hdr, &orig_reg);
+    if (trig_rc == 0) {
       usleep(100000);
       sh_unmap_if_idle(pid, &evf, mapping, 2 * WKAL_SH_PS5_PAGE_SIZE);
       klog_puts("shellui-reload: reloaded NPXS40002 in place");
@@ -2212,8 +2231,12 @@ enum wkal_shellui_hide_status wkal_shellui_reload_home(void) {
       break;
     }
 
-    usleep(100000);
-    sh_unmap_if_idle(pid, &evf, mapping, 2 * WKAL_SH_PS5_PAGE_SIZE);
+    /* Only unmap if ReloadApp returned or was never entered; if ReloadApp timed
+     * out it may still have a return frame pointing into this stub page. */
+    if (trig_rc == 1 || trig_rc == -2) {
+      usleep(100000);
+      sh_unmap_if_idle(pid, &evf, mapping, 2 * WKAL_SH_PS5_PAGE_SIZE);
+    }
     klog_puts("shellui-reload: ReloadApp call did not complete cleanly");
     break;
   }

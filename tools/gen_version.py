@@ -32,7 +32,7 @@ import re
 import subprocess
 import sys
 
-from profile_config import c_string, load_profile, sync_profile_header
+from profile_config import c_string, load_profile, sync_profile_header, write_if_changed as _atomic_write_if_changed
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HEADER = os.path.join(REPO, "include", "wkali_version.h")
@@ -173,25 +173,8 @@ def render_param_json(profile, info, template_path=PARAM_TEMPLATE):
 
 
 def write_if_changed(path, data):
-    """Atomically write bytes only when the content differs."""
-    try:
-        with open(path, "rb") as f:
-            if f.read() == data:
-                return
-    except OSError:
-        pass
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    try:
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.replace(tmp, path)
-    except Exception:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    """Write bytes atomically only when the content differs, to avoid pointless rebuilds."""
+    _atomic_write_if_changed(path, data)
 
 
 def main(argv=None):

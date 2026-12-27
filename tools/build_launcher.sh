@@ -261,5 +261,6 @@ PY
 )"
 
 make -C "$WORK" -j"$(nproc)" PAYLOAD_ASSETS="$PAYLOAD_ASSETS" launcher.elf
-cp "$WORK/launcher.elf" "$OUT"
+cp "$WORK/launcher.elf" "${OUT}.tmp"
+mv -f "${OUT}.tmp" "$OUT"
 echo "Built $OUT (profile: $PROFILE_ID, payloads: $PROFILE_PAYLOAD_COUNT, local_elfldr: ${PROFILE_LOCAL_ELFLDR:-0})"

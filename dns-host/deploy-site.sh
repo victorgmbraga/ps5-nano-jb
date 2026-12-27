@@ -60,14 +60,30 @@ if [ "$ARCHIVE_SIZE" -gt "$MAX_BYTES" ]; then
 fi
 
 # Decompress once with a strict uncompressed cap to defeat gzip bombs.
+# Handle SIGPIPE (141) cleanly when head -c stops reading an oversized stream.
+gzip_rc=0
+head_rc=0
+set +e
 gzip -dc "$ARCHIVE" | head -c "$((MAX_UNCOMPRESSED_BYTES + 1))" > "$TAR_FILE"
-TAR_SIZE="$(wc -c < "$TAR_FILE" | tr -d '[:space:]')"
-if [ "$TAR_SIZE" -eq 0 ]; then
-    echo "Error: empty decompressed tar archive." >&2
+pipe_rc=("${PIPESTATUS[@]}")
+set -e
+gzip_rc="${pipe_rc[0]:-1}"
+head_rc="${pipe_rc[1]:-1}"
+if [ "$head_rc" -ne 0 ]; then
+    echo "Error: failed reading decompressed deployment archive." >&2
     exit 1
 fi
+TAR_SIZE="$(wc -c < "$TAR_FILE" | tr -d '[:space:]')"
 if [ "$TAR_SIZE" -gt "$MAX_UNCOMPRESSED_BYTES" ]; then
     echo "Error: decompressed archive exceeds ${MAX_UNCOMPRESSED_BYTES} byte limit." >&2
+    exit 1
+fi
+if [ "$gzip_rc" -ne 0 ]; then
+    echo "Error: deployment archive failed gzip decompression (exit ${gzip_rc})." >&2
+    exit 1
+fi
+if [ "$TAR_SIZE" -eq 0 ]; then
+    echo "Error: empty decompressed tar archive." >&2
     exit 1
 fi
 

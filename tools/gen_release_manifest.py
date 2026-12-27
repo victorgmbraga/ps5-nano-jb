@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -134,14 +135,16 @@ def main(argv=None):
         tag=args.tag,
         repo=args.repo,
     )
-    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-    tmp_path = f"{args.output}.{os.getpid()}.tmp"
+    parent = os.path.dirname(os.path.abspath(args.output))
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp-", dir=parent)
     try:
-        with open(tmp_path, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(manifest, f, indent=2)
             f.write("\n")
+        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, args.output)
-    except Exception:
+    except BaseException:
         try:
             os.unlink(tmp_path)
         except OSError:

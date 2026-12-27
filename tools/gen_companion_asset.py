@@ -5,6 +5,7 @@ companion shortcut installer ELF (raw-DEFLATE compressed when smaller)."""
 import argparse
 import os
 import sys
+import tempfile
 import zlib
 
 
@@ -36,14 +37,17 @@ def generate_companion_asset(input_path, out_dir, incbin_rel=None):
         raise SystemExit(f"Error: unsafe characters in incbin path: {inc_path!r}")
 
     def write_atomic(path, payload, binary=True):
-        tmp = f"{path}.{os.getpid()}.tmp"
+        parent = os.path.dirname(os.path.abspath(path))
+        os.makedirs(parent, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=parent)
         mode = "wb" if binary else "w"
         kwargs = {} if binary else {"encoding": "utf-8"}
         try:
-            with open(tmp, mode, **kwargs) as f:
+            with os.fdopen(fd, mode, **kwargs) as f:
                 f.write(payload)
+            os.chmod(tmp, 0o644)
             os.replace(tmp, path)
-        except Exception:
+        except BaseException:
             try:
                 os.unlink(tmp)
             except OSError:

@@ -187,21 +187,23 @@ int main(int argc, char **argv) {
         assert(installer_clear_origin_appcache(dir_sym_db, 18182) == -1);
     }
 
-    /* 7. Corrupt ApplicationCache.db removes ONLY ApplicationCache.db{,-wal,-shm},
+    /* 7. Corrupt ApplicationCache.db removes ONLY ApplicationCache.db{,-wal,-shm,-journal},
      *    preserving cookies and other sibling data. */
     {
         char shell_corrupt[1024];
-        char db_c[1024], wal_c[1024], shm_c[1024], cookie_c[1024];
+        char db_c[1024], wal_c[1024], shm_c[1024], jrn_c[1024], cookie_c[1024];
         mkpath(shell_corrupt, sizeof(shell_corrupt), root, "/corrupt-shell");
         mkpath(db_c, sizeof(db_c), root, "/corrupt-shell/appcache/ApplicationCache.db");
         mkpath(wal_c, sizeof(wal_c), root, "/corrupt-shell/appcache/ApplicationCache.db-wal");
         mkpath(shm_c, sizeof(shm_c), root, "/corrupt-shell/appcache/ApplicationCache.db-shm");
+        mkpath(jrn_c, sizeof(jrn_c), root, "/corrupt-shell/appcache/ApplicationCache.db-journal");
         mkpath(cookie_c, sizeof(cookie_c), root, "/corrupt-shell/NKCookie.jar.db");
 
         assert(installer_clear_origin_appcache(shell_corrupt, 18185) == 0);
         assert(!path_exists(db_c));
         assert(!path_exists(wal_c));
         assert(!path_exists(shm_c));
+        assert(!path_exists(jrn_c));
         assert_file_content(cookie_c, "cookies-survive-corrupt");
     }
 

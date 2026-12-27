@@ -285,6 +285,8 @@ def main():
             f.write(b"garbage-wal")
         with open(os.path.join(appcache_corrupt, "ApplicationCache.db-shm"), "wb") as f:
             f.write(b"garbage-shm")
+        with open(os.path.join(appcache_corrupt, "ApplicationCache.db-journal"), "wb") as f:
+            f.write(b"garbage-journal")
 
         # Fixture for read-only (non-corrupt) DB error test
         shell_ro = os.path.join(tree, "ro-shell")

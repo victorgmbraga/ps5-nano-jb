@@ -169,6 +169,7 @@ static int remove_corrupt_appcache_db(const char *appcache_dir) {
         "ApplicationCache.db",
         "ApplicationCache.db-wal",
         "ApplicationCache.db-shm",
+        "ApplicationCache.db-journal",
     };
     int ret = 0;
 

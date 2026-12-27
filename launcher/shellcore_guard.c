@@ -104,7 +104,8 @@ int wkal_scg_select_exec_range(const struct wkal_scg_vma *vmas, size_t count,
         continue;
       }
     } else {
-      if (s <= mod_end + 0x20000u && e - base <= 0x4000000u) {
+      if (e >= base && (e - base) <= 0x4000000u &&
+          (s <= mod_end || (s - mod_end) <= 0x20000u)) {
         if (e > mod_end) {
           mod_end = e;
         }
