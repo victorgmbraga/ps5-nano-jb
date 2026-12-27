@@ -1076,6 +1076,11 @@ static int hp_apply_paths_ex(const char *app_db_path,
         hp_exec(app_db, "ROLLBACK;");
         goto out;
     }
+    {
+        int wal_log = 0, wal_ckpt = 0;
+        (void)sqlite3_wal_checkpoint_v2(app_db, NULL, SQLITE_CHECKPOINT_PASSIVE,
+                                        &wal_log, &wal_ckpt);
+    }
     if (out_app_db_committed) {
         *out_app_db_committed = 1;
     }
@@ -1143,6 +1148,11 @@ static int hp_apply_paths_ex(const char *app_db_path,
         if (hp_exec(info_db, "COMMIT;") != 0) {
             hp_exec(info_db, "ROLLBACK;");
             goto out;
+        }
+        {
+            int wal_log = 0, wal_ckpt = 0;
+            (void)sqlite3_wal_checkpoint_v2(info_db, NULL, SQLITE_CHECKPOINT_PASSIVE,
+                                            &wal_log, &wal_ckpt);
         }
     }
 

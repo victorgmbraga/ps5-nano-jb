@@ -110,7 +110,7 @@ static int stop_previous_instances(const char *name) {
 }
 
 /* PS5 System Calls (Internal) */
-extern int sceNetCtlInit();
+extern int sceNetCtlInit(void);
 extern int sceUserServiceInitialize(void *);
 
 __attribute__((used)) volatile const char wkali_version_sig[] =
@@ -284,8 +284,10 @@ int main(void) {
         usleep(100000); /* 100ms sleep */
     }
 
-    /* Wait for any active /install transaction (SQLite/file writes) to finish
-     * cleanly before inspecting install_completed or tearing down the server. */
+    /* Signal shutdown to MHD workers first, then wait for any active /install
+     * transaction (SQLite/file writes) to finish cleanly before inspecting
+     * install_completed or tearing down the server. */
+    atomic_store(&http_keep_running, 0);
     wkal_action_lock();
     int completed = atomic_load(&install_completed);
     wkal_action_unlock();

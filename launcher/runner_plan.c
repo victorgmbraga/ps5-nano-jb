@@ -14,7 +14,8 @@
 #define WKAL_RETRY_SETTLE_MS 2000u
 #define WKAL_DEFAULT_VERIFY_MS 1500u
 
-static void runner_logf(const wkal_runner_ops_t *ops, const char *fmt, ...) {
+static __attribute__((format(printf, 2, 3))) void
+runner_logf(const wkal_runner_ops_t *ops, const char *fmt, ...) {
   char buf[256];
   va_list ap;
 

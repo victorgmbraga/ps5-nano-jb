@@ -51,7 +51,11 @@ static pid_t ps5_spawn_self(int stdio_fd, char *const argv[],
   int use_fd = stdio_fd;
 
   if (use_fd < 0) {
-    devnull = open("/dev/null", O_RDWR);
+    int open_flags = O_RDWR;
+#ifdef O_CLOEXEC
+    open_flags |= O_CLOEXEC;
+#endif
+    devnull = open("/dev/null", open_flags);
     if (devnull < 0) {
       LOG_PERROR("open(/dev/null)");
       return -1;

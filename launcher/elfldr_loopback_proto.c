@@ -38,7 +38,8 @@ typedef struct {
   uint16_t flags;
 } wkal_self_head_t;
 
-static void proto_logf(const wkal_elfldr_ops_t *ops, const char *fmt, ...) {
+static __attribute__((format(printf, 2, 3))) void
+proto_logf(const wkal_elfldr_ops_t *ops, const char *fmt, ...) {
   char buf[256];
   va_list ap;
 
@@ -851,6 +852,9 @@ static int read_uri_line(int fd, char *out, size_t cap) {
       return -1;
     }
     if (n == 0 || c == '\n') {
+      if (i == 0) {
+        return -1;
+      }
       out[i] = '\0';
       return 0;
     }

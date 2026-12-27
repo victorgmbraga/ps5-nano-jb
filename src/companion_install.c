@@ -67,8 +67,11 @@ int wkal_companion_should_install(const char *apps_root,
     }
 
     struct stat st;
-    if (stat(param_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+    if (lstat(param_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
         return 1; /* Companion not installed yet or param.json is corrupt/empty */
+
+    if (lstat(meta_path, &st) != 0 || !S_ISREG(st.st_mode))
+        return 1; /* Legacy install without regular nano_meta.txt */
 
     FILE *f = fopen(meta_path, "rb");
     if (!f)
@@ -144,7 +147,7 @@ int wkal_companion_verify_installed(const char *apps_root,
         return 0;
 
     struct stat st;
-    if (stat(param_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+    if (lstat(param_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
         return 0;
 
     return wkal_companion_should_install(apps_root, title_id, expected_profile,

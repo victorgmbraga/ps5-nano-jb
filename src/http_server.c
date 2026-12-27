@@ -4,6 +4,7 @@
  * the cache is complete and shuts the server down).
  */
 
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -128,9 +129,23 @@ static void write_nano_install_meta(void) {
         return;
     }
 
-    FILE *f = fopen(tmp_path, "wb");
-    if (!f) {
+    int open_flags = O_WRONLY | O_CREAT | O_TRUNC;
+#ifdef O_NOFOLLOW
+    open_flags |= O_NOFOLLOW;
+#endif
+#ifdef O_CLOEXEC
+    open_flags |= O_CLOEXEC;
+#endif
+    int fd = open(tmp_path, open_flags, 0644);
+    if (fd < 0) {
         installer_log("[WKALI] Warning: failed to open %s for writing.\n", tmp_path);
+        return;
+    }
+    FILE *f = fdopen(fd, "wb");
+    if (!f) {
+        close(fd);
+        (void)unlink(tmp_path);
+        installer_log("[WKALI] Warning: failed to wrap %s for writing.\n", tmp_path);
         return;
     }
 
@@ -264,6 +279,10 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
             if (resp)
                 MHD_add_response_header(resp, "Content-Type", "text/plain");
             http_status = MHD_HTTP_OK;
+        } else if (!atomic_load(&http_keep_running)) {
+            const char *closing = "Installer shutting down";
+            resp = make_text_response(closing);
+            http_status = MHD_HTTP_SERVICE_UNAVAILABLE;
         } else if (atomic_exchange(&install_in_progress, 1) != 0) {
             installer_log("[WKALI] Duplicate /install request rejected while install is in progress.\n");
             const char *busy = "Install already in progress";
@@ -275,9 +294,14 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         } else {
             wkal_action_lock();
             int err = 0;
+            int aborted_shutdown = 0;
             if (!atomic_load(&install_completed)) {
-                err = installer_install_app_if_needed();
-                if (err == 0) {
+                if (!atomic_load(&http_keep_running)) {
+                    aborted_shutdown = 1;
+                } else {
+                    err = installer_install_app_if_needed();
+                }
+                if (!aborted_shutdown && err == 0) {
 #if (WKAL_DISPLAY_LOCATION > 0 || WKAL_SORT_PRIORITY > 0)
                     int hp_rc = wkal_home_placement_apply(WKAL_TITLE_ID,
                                                           WKAL_DISPLAY_LOCATION,
@@ -323,14 +347,17 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                     installer_log("[WKALI] App installed. Stopping server...\n");
                     atomic_store(&install_completed, 1);
                     atomic_store(&http_keep_running, 0);
-                } else {
+                } else if (!aborted_shutdown) {
                     installer_log("[WKALI] App install failed (%d). Staying up.\n", err);
                 }
             }
             wkal_action_unlock();
             atomic_store(&install_in_progress, 0);
 
-            if (err == 0) {
+            if (aborted_shutdown) {
+                resp = make_text_response("Installer shutting down");
+                http_status = MHD_HTTP_SERVICE_UNAVAILABLE;
+            } else if (err == 0) {
                 resp = MHD_create_response_from_buffer(2, (void *)"OK",
                                                        MHD_RESPMEM_PERSISTENT);
                 if (resp)
