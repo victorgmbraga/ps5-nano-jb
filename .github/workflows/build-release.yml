@@ -251,7 +251,7 @@ jobs:
             cat <<'HEADER'
           ## Downloads
 
-          Unified all-in-one installer (**kstuff-ng** + **ShadowMountPlus** + **nanoDNS** with automatic `127.0.0.1` DNS setup, Games tab 1st slot, RAM-only auto-hide, and automatic **[PS5 Nano Store](https://github.com/victorgmbraga/ps5-nano-store)** installation):
+          Unified all-in-one installer (**kstuff-ng** + **ShadowMountPlus** + **nanoDNS** + hardened loopback **ELF Loader** `127.0.0.1:9021` with automatic `127.0.0.1` DNS setup, Games tab 1st slot, RAM-only auto-hide, and automatic **[PS5 Nano Store](https://github.com/victorgmbraga/ps5-nano-store)** installation):
 
           | Profile (`PROFILE=`) | Homescreen App | Title ID | File |
           |---|---|---|---|

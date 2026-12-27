@@ -504,6 +504,13 @@ def load_profile(profile_spec=None, env=None):
     )
     configure_local_dns = _parse_bool(local_dns_raw, "configure_local_dns")
 
+    local_elfldr_raw = (
+        env.get("LOCAL_ELFLDR")
+        if env.get("LOCAL_ELFLDR") not in (None, "")
+        else raw.get("local_elfldr", False)
+    )
+    local_elfldr = _parse_bool(local_elfldr_raw, "local_elfldr")
+
     deps_dir = os.path.join(REPO, "build", "deps", profile_id)
     launcher_name = f"{profile_id}-launcher.elf"
     launcher_bin = os.path.join(deps_dir, launcher_name)
@@ -556,6 +563,11 @@ def load_profile(profile_spec=None, env=None):
                 "png_path": os.path.join(REPO, png_rel),
             }
         payloads.append(norm)
+
+    if local_elfldr and "elfldr.elf" in seen_procs:
+        raise ProfileError(
+            f"Profile {profile_id!r} cannot enable local_elfldr alongside an explicit elfldr.elf payload"
+        )
 
     companion_installer = None
     raw_comp = raw.get("companion_installer")
@@ -646,6 +658,7 @@ def load_profile(profile_spec=None, env=None):
         "sort_priority": sort_priority,
         "hide_after_launch": hide_after_launch,
         "configure_local_dns": configure_local_dns,
+        "local_elfldr": local_elfldr,
         "companion_installer": companion_installer,
         "shell_icon": shell_icon,
         "deps_dir": deps_dir,
@@ -684,6 +697,7 @@ def header_text(profile):
         f'#define WKAL_SORT_PRIORITY {profile["sort_priority"] or 0}\n'
         f'#define WKAL_HIDE_AFTER_LAUNCH {1 if profile["hide_after_launch"] else 0}\n'
         f'#define WKAL_CONFIGURE_LOCAL_DNS {1 if profile["configure_local_dns"] else 0}\n'
+        f'#define WKAL_LOCAL_ELFLDR {1 if profile["local_elfldr"] else 0}\n'
         f'#define WKAL_HAS_COMPANION_INSTALLER {1 if comp else 0}\n'
         f'#define WKAL_COMPANION_NAME {c_string(comp["name"] if comp else "")}\n'
         f'#define WKAL_COMPANION_PROFILE_ID {c_string(comp["profile_id"] if comp else "")}\n'
@@ -737,6 +751,7 @@ def flat_fields(profile):
         "home_placement": "1" if (profile["display_location"] or profile["sort_priority"]) else "0",
         "hide_after_launch": "1" if profile["hide_after_launch"] else "0",
         "configure_local_dns": "1" if profile["configure_local_dns"] else "0",
+        "local_elfldr": "1" if profile["local_elfldr"] else "0",
         "has_companion": "1" if comp else "0",
         "companion_name": comp["name"] if comp else "",
         "companion_title_id": comp["title_id"] if comp else "",
@@ -782,6 +797,7 @@ def make_vars_text(profile):
         f"PROFILE_SORT_PRIORITY := {mk_escape(fields['sort_priority'])}\n"
         f"PROFILE_HOME_PLACEMENT := {mk_escape(fields['home_placement'])}\n"
         f"PROFILE_CONFIGURE_LOCAL_DNS := {mk_escape(fields['configure_local_dns'])}\n"
+        f"PROFILE_LOCAL_ELFLDR := {mk_escape(fields['local_elfldr'])}\n"
         f"PROFILE_HAS_COMPANION := {mk_escape(fields['has_companion'])}\n"
         f"COMPANION_BIN := {mk_escape(fields['companion_bin'])}\n"
         f"PROFILE_HAS_SHELL_ICON := {mk_escape(fields['has_shell_icon'])}\n"

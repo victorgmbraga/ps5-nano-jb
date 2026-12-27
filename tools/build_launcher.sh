@@ -49,23 +49,129 @@ cp "$ROOT/include/shellui_hide.h" "$WORK/shellui_hide.h"
 cp "$ROOT/include/shellui_hide_shared.h" "$WORK/shellui_hide_shared.h"
 cp "$ROOT/src/browser_close.c" "$WORK/browser_close.c"
 cp "$ROOT/include/browser_close.h" "$WORK/browser_close.h"
+cp "$ROOT/src/proc_find.c" "$WORK/proc_find.c"
+cp "$ROOT/include/proc_find.h" "$WORK/proc_find.h"
 cp "$ROOT/include/wkali_profile.h" "$WORK/wkali_profile.h"
 
-# Stage all profile payloads (raw-DEFLATE compressed when smaller) and emit
-# payload_table.h for runner.c.
-PAYLOAD_ASSETS="$(python3 - "$ROOT" "$WORK" <<'PY'
+LOCAL_ELFLDR_BIN=""
+if [ "${PROFILE_LOCAL_ELFLDR:-0}" = "1" ]; then
+    cp "$ROOT/launcher/elfldr_loopback.c" "$WORK/elfldr_loopback.c"
+    cp "$ROOT/launcher/elfldr_loopback_proto.c" "$WORK/elfldr_loopback_proto.c"
+    cp "$ROOT/include/elfldr_loopback.h" "$WORK/elfldr_loopback.h"
+    LOCAL_ELFLDR_BIN="$WORK/elfldr-loopback.elf"
+fi
+
+EXTRA_RUNNER_OBJS=""
+if [ "${PROFILE_HIDE_AFTER_LAUNCH:-0}" = "1" ]; then
+    EXTRA_RUNNER_OBJS="shellui_hide.o"
+fi
+
+cat > "$WORK/Makefile" <<EOF
+PS5_PAYLOAD_SDK ?= /opt/ps5-payload-sdk
+include \$(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
+
+CFLAGS += -Wall -Werror -O1
+STUB_CC := \$(PS5_PAYLOAD_SDK)/bin/clang
+STUB_LD := \$(PS5_PAYLOAD_SDK)/bin/ld.lld
+STUB_CFLAGS := --target=x86_64-sie-ps5 -fPIC -fvisibility=hidden -Os -Wall -Werror \\
+               -fno-stack-protector -fno-jump-tables -fno-builtin \\
+               -fno-asynchronous-unwind-tables
+EXTRA_RUNNER_OBJS := ${EXTRA_RUNNER_OBJS}
+
+all: launcher.elf
+
+elfldr_loopback_proto.o: elfldr_loopback_proto.c elfldr_loopback.h
+	\$(CC) \$(CFLAGS) -c -o \$@ elfldr_loopback_proto.c
+elfldr_loopback.o: elfldr_loopback.c elfldr_loopback.h elfldr.h selfldr.h proc_find.h log.h
+	\$(CC) \$(CFLAGS) -c -o \$@ elfldr_loopback.c
+selfldr.o: selfldr.c selfldr.h log.h
+	\$(CC) \$(CFLAGS) -c -o \$@ selfldr.c
+proc_find.o: proc_find.c proc_find.h
+	\$(CC) \$(CFLAGS) -c -o \$@ proc_find.c
+elfldr-loopback.elf: elfldr_loopback.o elfldr_loopback_proto.o proc_find.o elfldr.o selfldr.o pt.o notify.o
+	\$(CC) -o \$@ \$^
+	\$(STRIP) \$@
+
+shellui_hide_boot.o: shellui_hide_boot.S shellui_hide_shared.h
+	\$(STUB_CC) \$(STUB_CFLAGS) -c -o \$@ shellui_hide_boot.S
+shellui_hide_hooks.o: shellui_hide_hooks.c shellui_hide_shared.h
+	\$(STUB_CC) \$(STUB_CFLAGS) -c -o \$@ shellui_hide_hooks.c
+shellui_hide_stub.bin: shellui_hide_boot.o shellui_hide_hooks.o shellui_hide.ld
+	\$(STUB_LD) --no-relax --oformat=binary -T shellui_hide.ld -o \$@ shellui_hide_boot.o shellui_hide_hooks.o
+shellui_hide.o: shellui_hide.c shellui_hide.h shellui_hide_shared.h shellui_hide_stub.bin
+	\$(CC) \$(CFLAGS) -c -o \$@ shellui_hide.c
+
+inflate.o: inflate.c inflate.h
+	\$(CC) \$(CFLAGS) -c -o \$@ inflate.c
+runner_plan.o: runner_plan.c runner_plan.h inflate.h
+	\$(CC) \$(CFLAGS) -c -o \$@ runner_plan.c
+browser_close.o: browser_close.c browser_close.h proc_find.h
+	\$(CC) \$(CFLAGS) -c -o \$@ browser_close.c
+shellcore_guard.o: shellcore_guard.c shellcore_guard.h
+	\$(CC) \$(CFLAGS) -c -o \$@ shellcore_guard.c
+runner.o: runner.c wkali_profile.h runner_plan.h payload_table.h browser_close.h proc_find.h shellcore_guard.h shellui_hide.h shellui_hide_shared.h notify.h \$(PAYLOAD_ASSETS)
+	\$(CC) \$(CFLAGS) -c -o \$@ runner.c
+bootstrap.o: bootstrap.c runner.elf
+	\$(CC) \$(CFLAGS) -c -o \$@ bootstrap.c
+main.o: main.c bootstrap.elf
+	\$(CC) \$(CFLAGS) -c -o \$@ main.c
+elfldr.o: elfldr.c
+	\$(CC) \$(CFLAGS) -c -o \$@ elfldr.c
+pt.o: pt.c
+	\$(CC) \$(CFLAGS) -c -o \$@ pt.c
+notify.o: notify.c
+	\$(CC) \$(CFLAGS) -c -o \$@ notify.c
+
+runner.elf: runner.o runner_plan.o inflate.o browser_close.o proc_find.o shellcore_guard.o \$(EXTRA_RUNNER_OBJS) elfldr.o pt.o notify.o
+	\$(CC) -o \$@ \$^ -lSceUserService
+	\$(STRIP) \$@
+
+bootstrap.elf: bootstrap.o elfldr.o pt.o notify.o
+	\$(CC) -o \$@ \$^
+	\$(STRIP) \$@
+
+launcher.elf: main.o elfldr.o pt.o notify.o
+	\$(CC) -o \$@ \$^
+	\$(STRIP) \$@
+
+clean:
+	rm -f *.o *.elf shellui_hide_stub.bin
+EOF
+
+if [ -n "$LOCAL_ELFLDR_BIN" ]; then
+    make -C "$WORK" -j"$(nproc)" elfldr-loopback.elf
+fi
+
+# Stage all profile payloads (plus the built-in hardened loopback ELF loader
+# when enabled), raw-DEFLATE compressed when smaller, and emit payload_table.h.
+PAYLOAD_ASSETS="$(python3 - "$ROOT" "$WORK" "$LOCAL_ELFLDR_BIN" <<'PY'
 import os
 import sys
 import zlib
 
-root, work = sys.argv[1], sys.argv[2]
+root, work, local_elfldr_bin = sys.argv[1], sys.argv[2], sys.argv[3]
 sys.path.insert(0, os.path.join(root, "tools"))
 from patch_elf_icon import IconPatchError, patch_elf_icon_bytes
 from profile_config import c_string, load_profile
 
 profile = load_profile()
-payloads = profile["payloads"]
+payloads = list(profile["payloads"])
 shell_icon = profile.get("shell_icon")
+
+if local_elfldr_bin:
+    payloads.append(
+        {
+            "name": "Local ELF Loader",
+            "process_name": "elfldr.elf",
+            "dest": local_elfldr_bin,
+            "deduplicate": True,
+            "retry_on_early_exit": True,
+            "verify_ms": 1000,
+            "delay_after_ms": 0,
+            "required": True,
+            "shell_icon": None,
+        }
+    )
 
 asset_files = []
 lines = [
@@ -154,72 +260,6 @@ print(" ".join(asset_files))
 PY
 )"
 
-EXTRA_RUNNER_OBJS=""
-if [ "${PROFILE_HIDE_AFTER_LAUNCH:-0}" = "1" ]; then
-    EXTRA_RUNNER_OBJS="shellui_hide.o"
-fi
-
-cat > "$WORK/Makefile" <<EOF
-PS5_PAYLOAD_SDK ?= /opt/ps5-payload-sdk
-include \$(PS5_PAYLOAD_SDK)/toolchain/prospero.mk
-
-CFLAGS += -Wall -Werror -O1
-STUB_CC := \$(PS5_PAYLOAD_SDK)/bin/clang
-STUB_LD := \$(PS5_PAYLOAD_SDK)/bin/ld.lld
-STUB_CFLAGS := --target=x86_64-sie-ps5 -fPIC -fvisibility=hidden -Os -Wall -Werror \\
-               -fno-stack-protector -fno-jump-tables -fno-builtin \\
-               -fno-asynchronous-unwind-tables
-EXTRA_RUNNER_OBJS := ${EXTRA_RUNNER_OBJS}
-PAYLOAD_ASSETS := ${PAYLOAD_ASSETS}
-
-all: launcher.elf
-
-shellui_hide_boot.o: shellui_hide_boot.S shellui_hide_shared.h
-	\$(STUB_CC) \$(STUB_CFLAGS) -c -o \$@ shellui_hide_boot.S
-shellui_hide_hooks.o: shellui_hide_hooks.c shellui_hide_shared.h
-	\$(STUB_CC) \$(STUB_CFLAGS) -c -o \$@ shellui_hide_hooks.c
-shellui_hide_stub.bin: shellui_hide_boot.o shellui_hide_hooks.o shellui_hide.ld
-	\$(STUB_LD) --no-relax --oformat=binary -T shellui_hide.ld -o \$@ shellui_hide_boot.o shellui_hide_hooks.o
-shellui_hide.o: shellui_hide.c shellui_hide.h shellui_hide_shared.h shellui_hide_stub.bin
-	\$(CC) \$(CFLAGS) -c -o \$@ shellui_hide.c
-
-inflate.o: inflate.c inflate.h
-	\$(CC) \$(CFLAGS) -c -o \$@ inflate.c
-runner_plan.o: runner_plan.c runner_plan.h inflate.h
-	\$(CC) \$(CFLAGS) -c -o \$@ runner_plan.c
-browser_close.o: browser_close.c browser_close.h
-	\$(CC) \$(CFLAGS) -c -o \$@ browser_close.c
-shellcore_guard.o: shellcore_guard.c shellcore_guard.h
-	\$(CC) \$(CFLAGS) -c -o \$@ shellcore_guard.c
-runner.o: runner.c wkali_profile.h runner_plan.h payload_table.h browser_close.h shellcore_guard.h shellui_hide.h shellui_hide_shared.h notify.h \$(PAYLOAD_ASSETS)
-	\$(CC) \$(CFLAGS) -c -o \$@ runner.c
-bootstrap.o: bootstrap.c runner.elf
-	\$(CC) \$(CFLAGS) -c -o \$@ bootstrap.c
-main.o: main.c bootstrap.elf
-	\$(CC) \$(CFLAGS) -c -o \$@ main.c
-elfldr.o: elfldr.c
-	\$(CC) \$(CFLAGS) -c -o \$@ elfldr.c
-pt.o: pt.c
-	\$(CC) \$(CFLAGS) -c -o \$@ pt.c
-notify.o: notify.c
-	\$(CC) \$(CFLAGS) -c -o \$@ notify.c
-
-runner.elf: runner.o runner_plan.o inflate.o browser_close.o shellcore_guard.o \$(EXTRA_RUNNER_OBJS) elfldr.o pt.o notify.o
-	\$(CC) -o \$@ \$^ -lSceUserService
-	\$(STRIP) \$@
-
-bootstrap.elf: bootstrap.o elfldr.o pt.o notify.o
-	\$(CC) -o \$@ \$^
-	\$(STRIP) \$@
-
-launcher.elf: main.o elfldr.o pt.o notify.o
-	\$(CC) -o \$@ \$^
-	\$(STRIP) \$@
-
-clean:
-	rm -f *.o *.elf shellui_hide_stub.bin
-EOF
-
-make -C "$WORK" -j"$(nproc)" launcher.elf
+make -C "$WORK" -j"$(nproc)" PAYLOAD_ASSETS="$PAYLOAD_ASSETS" launcher.elf
 cp "$WORK/launcher.elf" "$OUT"
-echo "Built $OUT (profile: $PROFILE_ID, payloads: $PROFILE_PAYLOAD_COUNT)"
+echo "Built $OUT (profile: $PROFILE_ID, payloads: $PROFILE_PAYLOAD_COUNT, local_elfldr: ${PROFILE_LOCAL_ELFLDR:-0})"

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "shell_icon_sync.h"
 
@@ -116,11 +117,29 @@ int main(int argc, char **argv) {
     assert(g_register_calls == 2);
     assert_file_equals(g_meta_icon_path, new_icon, sizeof(new_icon));
 
-    /* 5. Invalid arguments fail safely. */
+    /* 5. Symlink at notify_icon_path must be rejected without modifying target. */
+    char target_file[512];
+    snprintf(target_file, sizeof(target_file), "%s/symlink_target.txt", data_dir);
+    write_file(target_file, "KEEP-ME", 7);
+    assert(unlink(notify_icon) == 0);
+    assert(symlink(target_file, notify_icon) == 0);
+    rc = wkal_shell_icon_sync_at(apps, meta, "FAKE10101", notify_icon,
+                                 new_icon, sizeof(new_icon), fake_register);
+    assert(rc == WKAL_SHELL_ICON_FAILED);
+    assert_file_equals(target_file, "KEEP-ME", 7);
+    assert(unlink(notify_icon) == 0);
+    write_file(notify_icon, new_icon, sizeof(new_icon));
+
+    /* 6. Invalid arguments and overlong paths fail safely. */
     assert(wkal_shell_icon_sync_at(apps, meta, "BAD", notify_icon,
                                    new_icon, sizeof(new_icon), fake_register) == WKAL_SHELL_ICON_FAILED);
     assert(wkal_shell_icon_sync_at(apps, meta, "FAKE10101", notify_icon,
                                    NULL, 0, fake_register) == WKAL_SHELL_ICON_FAILED);
+    char huge_root[400];
+    memset(huge_root, 'a', sizeof(huge_root) - 1);
+    huge_root[sizeof(huge_root) - 1] = '\0';
+    assert(wkal_shell_icon_sync_at(huge_root, meta, "FAKE10101", notify_icon,
+                                   new_icon, sizeof(new_icon), fake_register) == WKAL_SHELL_ICON_FAILED);
 
     return 0;
 }

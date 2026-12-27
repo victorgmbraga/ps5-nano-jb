@@ -84,8 +84,11 @@ static int firmware_supported(struct MHD_Connection *conn) {
     const char *ua = MHD_lookup_connection_value(conn, MHD_HEADER_KIND, "User-Agent");
     const char *ps5 = ua ? strstr(ua, "PlayStation 5/") : NULL;
     const char *fw_arg = MHD_lookup_connection_value(conn, MHD_GET_ARGUMENT_KIND, "fw");
-    float fw = ps5 ? strtof(ps5 + 14, NULL) : (fw_arg ? strtof(fw_arg, NULL) : 0);
-    if (fw == 0) return 1; /* desktop preview */
+    const char *raw = ps5 ? (ps5 + 14) : fw_arg;
+    if (!raw) return 1; /* desktop preview */
+    char *end = NULL;
+    float fw = strtof(raw, &end);
+    if (end == raw) return 0; /* malformed firmware string */
     return fw >= 3.00f && fw <= 13.60f;
 }
 

@@ -51,6 +51,8 @@ def payload_summary(profile):
     for item in profile["payloads"]:
         tag = item.get("tag") or "local"
         parts.append(f"{item['name']} {tag}")
+    if profile.get("local_elfldr"):
+        parts.append("elfldr 127.0.0.1:9021")
     summary = " + ".join(parts)
     notes = []
     if profile.get("configure_local_dns"):

@@ -1,0 +1,883 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/*
+ * Protocol parsing, bounded payload reading, and request dispatch for the
+ * hardened loopback-only ELF loader (127.0.0.1:9021).
+ *
+ * Host-testable on Linux and linked into elfldr-loopback.elf on PS5.
+ */
+
+#include <arpa/inet.h>
+#include <elf.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#include "elfldr_loopback.h"
+
+/* Matches PS4/PS5 SELF header layout in third_party/ps5-elfldr/selfldr.c. */
+typedef struct {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t mode;
+  uint8_t endian;
+  uint8_t attrs;
+  uint32_t key_type;
+  uint16_t header_size;
+  uint16_t meta_size;
+  uint64_t file_size;
+  uint16_t num_entries;
+  uint16_t flags;
+} wkal_self_head_t;
+
+static void proto_logf(const wkal_elfldr_ops_t *ops, const char *fmt, ...) {
+  char buf[256];
+  va_list ap;
+
+  if (!ops || !ops->log_msg) {
+    return;
+  }
+
+  va_start(ap, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  ops->log_msg(buf);
+}
+
+static void write_err(int fd, const char *msg) {
+  if (fd < 0 || !msg) {
+    return;
+  }
+  size_t len = strlen(msg);
+  size_t off = 0;
+  while (off < len) {
+    ssize_t n = write(fd, msg + off, len - off);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return;
+    }
+    if (n == 0) {
+      return;
+    }
+    off += (size_t)n;
+  }
+}
+
+static int recv_exact(int fd, void *buf, size_t len) {
+  uint8_t *p = (uint8_t *)buf;
+  size_t off = 0;
+
+  while (off < len) {
+    ssize_t n = recv(fd, p + off, len - off, 0);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return -1;
+    }
+    if (n == 0) {
+      errno = ECONNRESET;
+      return -1;
+    }
+    off += (size_t)n;
+  }
+  return 0;
+}
+
+static int recv_peek_exact(int fd, void *buf, size_t len) {
+  for (;;) {
+    ssize_t n = recv(fd, buf, len, MSG_PEEK | MSG_WAITALL);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return -1;
+    }
+    return ((size_t)n == len) ? 0 : -1;
+  }
+}
+
+static uint32_t read_u32_le(const uint8_t b[4]) {
+  return (uint32_t)b[0] |
+         ((uint32_t)b[1] << 8) |
+         ((uint32_t)b[2] << 16) |
+         ((uint32_t)b[3] << 24);
+}
+
+wkal_elfldr_kind_t wkal_elfldr_classify_magic(uint32_t magic) {
+  switch (magic) {
+    case WKAL_ELFLDR_MAGIC_ELF:
+      return WKAL_ELFLDR_KIND_ELF;
+    case WKAL_ELFLDR_MAGIC_PS4_SELF:
+      return WKAL_ELFLDR_KIND_PS4_SELF;
+    case WKAL_ELFLDR_MAGIC_PS5_SELF:
+      return WKAL_ELFLDR_KIND_PS5_SELF;
+    case WKAL_ELFLDR_MAGIC_URI_FILE:
+      return WKAL_ELFLDR_KIND_URI_FILE;
+    case WKAL_ELFLDR_MAGIC_URI_HTTP:
+    case WKAL_ELFLDR_MAGIC_HTTP_GET:
+    case WKAL_ELFLDR_MAGIC_HTTP_POST:
+    case WKAL_ELFLDR_MAGIC_HTTP_HEAD:
+    case WKAL_ELFLDR_MAGIC_HTTP_PUT:
+    case WKAL_ELFLDR_MAGIC_HTTP_DELE:
+    case WKAL_ELFLDR_MAGIC_HTTP_OPTI:
+    case WKAL_ELFLDR_MAGIC_HTTP_PATC:
+    case WKAL_ELFLDR_MAGIC_HTTP_CAPS:
+      return WKAL_ELFLDR_KIND_REJECTED_HTTP;
+    default:
+      return WKAL_ELFLDR_KIND_UNKNOWN;
+  }
+}
+
+void wkal_elfldr_init_loopback_addr(struct sockaddr_in *addr, uint16_t port) {
+  if (!addr) {
+    return;
+  }
+  memset(addr, 0, sizeof(*addr));
+  addr->sin_family = AF_INET;
+  addr->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr->sin_port = htons(port);
+#if defined(__FreeBSD__) || defined(__DragonFly__) || \
+    defined(__APPLE__) || defined(__PROSPERO__)
+  addr->sin_len = sizeof(*addr);
+#endif
+}
+
+static int hexval(char c) {
+  if (c >= '0' && c <= '9') {
+    return c - '0';
+  }
+  if (c >= 'a' && c <= 'f') {
+    return c - 'a' + 10;
+  }
+  if (c >= 'A' && c <= 'F') {
+    return c - 'A' + 10;
+  }
+  return -1;
+}
+
+static char *uri_decode_checked(const char *src, size_t len) {
+  char *out = (char *)malloc(len + 1);
+  if (!out) {
+    return NULL;
+  }
+
+  size_t dst = 0;
+  for (size_t i = 0; i < len; i++) {
+    if (src[i] == '\0') {
+      free(out);
+      return NULL;
+    }
+    if (src[i] == '%' && i + 2 < len) {
+      int hi = hexval(src[i + 1]);
+      int lo = hexval(src[i + 2]);
+      if (hi >= 0 && lo >= 0) {
+        unsigned char decoded = (unsigned char)((hi << 4) | lo);
+        if (decoded == '\0') {
+          free(out);
+          return NULL;
+        }
+        out[dst++] = (char)decoded;
+        i += 2;
+        continue;
+      }
+    }
+    out[dst++] = src[i];
+  }
+  out[dst] = '\0';
+  return out;
+}
+
+static int extract_query_param(const char *uri,
+                               const char *name,
+                               char **out_val) {
+  *out_val = NULL;
+  const char *q = strchr(uri, '?');
+  if (!q) {
+    return 0;
+  }
+  q++;
+  size_t name_len = strlen(name);
+
+  while (*q && *q != '#') {
+    const char *end = q;
+    while (*end && *end != '&' && *end != '#') {
+      end++;
+    }
+    if ((size_t)(end - q) > name_len &&
+        strncmp(q, name, name_len) == 0 &&
+        q[name_len] == '=') {
+      const char *val_start = q + name_len + 1;
+      char *decoded = uri_decode_checked(val_start, (size_t)(end - val_start));
+      if (!decoded) {
+        return -1;
+      }
+      *out_val = decoded;
+      return 1;
+    }
+    q = (*end == '&') ? (end + 1) : end;
+  }
+  return 0;
+}
+
+int wkal_elfldr_parse_file_uri(const char *uri,
+                               char **out_path,
+                               char **out_filename,
+                               char **out_args,
+                               int *out_pipe) {
+  if (!uri || !out_path || !out_filename || !out_args || !out_pipe) {
+    return -1;
+  }
+  *out_path = NULL;
+  *out_filename = NULL;
+  *out_args = NULL;
+  *out_pipe = 1;
+
+  if (strncmp(uri, "file:/", 6) != 0) {
+    return -1;
+  }
+
+  const char *raw_path = uri + 5; /* points at first '/' */
+  if (raw_path[0] == '/' && raw_path[1] == '/') {
+    /* file:///path -> /path; reject authority forms like file://host/path. */
+    if (raw_path[2] != '/') {
+      return -1;
+    }
+    while (raw_path[1] == '/') {
+      raw_path++;
+    }
+  }
+
+  const char *path_end = raw_path;
+  while (*path_end && *path_end != '?' && *path_end != '#') {
+    path_end++;
+  }
+  if (path_end == raw_path) {
+    return -1;
+  }
+
+  char *path = uri_decode_checked(raw_path, (size_t)(path_end - raw_path));
+  if (!path) {
+    return -1;
+  }
+
+  /* Normalize multiple leading slashes after decoding as well, and require a
+   * non-root absolute path. */
+  if (path[0] != '/') {
+    free(path);
+    return -1;
+  }
+  size_t slash_skip = 0;
+  while (path[slash_skip] == '/' && path[slash_skip + 1] == '/') {
+    slash_skip++;
+  }
+  if (slash_skip > 0) {
+    memmove(path, path + slash_skip, strlen(path + slash_skip) + 1);
+  }
+  if (path[1] == '\0') {
+    free(path);
+    return -1;
+  }
+
+  const char *base = strrchr(path, '/');
+  base = (base && base[1] != '\0') ? (base + 1) : "payload.elf";
+  char *filename = strdup(base);
+  if (!filename) {
+    free(path);
+    return -1;
+  }
+
+  char *args = NULL;
+  int args_rc = extract_query_param(uri, "args", &args);
+  if (args_rc < 0) {
+    free(filename);
+    free(path);
+    return -1;
+  }
+  if (!args) {
+    args = strdup("");
+    if (!args) {
+      free(filename);
+      free(path);
+      return -1;
+    }
+  }
+
+  char *pipe_val = NULL;
+  int pipe_rc = extract_query_param(uri, "pipe", &pipe_val);
+  if (pipe_rc < 0) {
+    free(args);
+    free(filename);
+    free(path);
+    return -1;
+  }
+  int pipe_enabled = 1;
+  if (pipe_val) {
+    if (strcmp(pipe_val, "0") == 0 ||
+        strcasecmp(pipe_val, "false") == 0 ||
+        strcasecmp(pipe_val, "no") == 0) {
+      pipe_enabled = 0;
+    }
+    free(pipe_val);
+  }
+
+  *out_path = path;
+  *out_filename = filename;
+  *out_args = args;
+  *out_pipe = pipe_enabled;
+  return 0;
+}
+
+static char *decode_escaped_arg(const char *s) {
+  size_t length = strlen(s);
+  char *arg = (char *)malloc(length + 1);
+  if (!arg) {
+    return NULL;
+  }
+  size_t off = 0;
+  int escape = 0;
+
+  for (size_t i = 0; i < length; i++) {
+    if (s[i] == '\\' && !escape) {
+      escape = 1;
+    } else {
+      arg[off++] = s[i];
+      escape = 0;
+    }
+  }
+  arg[off] = '\0';
+  return arg;
+}
+
+int wkal_elfldr_split_args(const char *args, char **argv_out, size_t max_args) {
+  if (!argv_out || max_args == 0) {
+    return 0;
+  }
+  memset(argv_out, 0, max_args * sizeof(char *));
+  if (!args || args[0] == '\0') {
+    return 0;
+  }
+
+  char *buf = strdup(args);
+  if (!buf) {
+    return -1;
+  }
+  size_t len = strlen(buf);
+  int escape = 0;
+  size_t argc = 0;
+
+  for (size_t i = 0; i < len && argc < max_args; i++) {
+    if (escape) {
+      escape = 0;
+      continue;
+    }
+    if (buf[i] == '\\') {
+      escape = 1;
+      continue;
+    }
+    if (buf[i] == ' ') {
+      buf[i] = '\0';
+      continue;
+    }
+    if (buf[i] && (i == 0 || buf[i - 1] == '\0')) {
+      argv_out[argc++] = buf + i;
+    }
+  }
+
+  for (size_t i = 0; i < argc; i++) {
+    char *decoded = decode_escaped_arg(argv_out[i]);
+    if (!decoded) {
+      for (size_t j = 0; j < i; j++) {
+        free(argv_out[j]);
+        argv_out[j] = NULL;
+      }
+      free(buf);
+      return -1;
+    }
+    argv_out[i] = decoded;
+  }
+
+  free(buf);
+  return (int)argc;
+}
+
+int wkal_elfldr_read_file(const char *path,
+                          size_t max_size,
+                          uint8_t **out_buf,
+                          size_t *out_size) {
+  if (!path || !out_buf || !out_size || max_size == 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  *out_buf = NULL;
+  *out_size = 0;
+
+  /* Open with O_NONBLOCK so FIFOs or special device files never block the
+   * accept loop before fstat() rejects non-regular files. */
+  int flags = O_RDONLY | O_NONBLOCK;
+#ifdef O_CLOEXEC
+  flags |= O_CLOEXEC;
+#endif
+  int fd = open(path, flags);
+  if (fd < 0) {
+    return -1;
+  }
+
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    close(fd);
+    errno = EINVAL;
+    return -1;
+  }
+  if (st.st_size <= 0 || (uint64_t)st.st_size > (uint64_t)max_size) {
+    close(fd);
+    errno = EFBIG;
+    return -1;
+  }
+
+  size_t size = (size_t)st.st_size;
+  uint8_t *buf = (uint8_t *)malloc(size);
+  if (!buf) {
+    close(fd);
+    return -1;
+  }
+
+  size_t off = 0;
+  while (off < size) {
+    ssize_t n = read(fd, buf + off, size - off);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      free(buf);
+      close(fd);
+      return -1;
+    }
+    if (n == 0) {
+      free(buf);
+      close(fd);
+      errno = EIO;
+      return -1;
+    }
+    off += (size_t)n;
+  }
+
+  if (close(fd) != 0) {
+    free(buf);
+    return -1;
+  }
+
+  *out_buf = buf;
+  *out_size = size;
+  return 0;
+}
+
+static int checked_range_end(uint64_t offset,
+                             uint64_t length,
+                             size_t max_size,
+                             size_t *out_end) {
+  if (offset > (uint64_t)max_size || length > (uint64_t)max_size - offset) {
+    return -1;
+  }
+  *out_end = (size_t)(offset + length);
+  return 0;
+}
+
+int wkal_elfldr_validate_elf_buf(const uint8_t *buf, size_t len) {
+  if (!buf || len < sizeof(Elf64_Ehdr)) {
+    return -1;
+  }
+
+  Elf64_Ehdr ehdr;
+  memcpy(&ehdr, buf, sizeof(ehdr));
+
+  if (ehdr.e_ident[0] != 0x7f || ehdr.e_ident[1] != 'E' ||
+      ehdr.e_ident[2] != 'L'  || ehdr.e_ident[3] != 'F' ||
+      ehdr.e_ident[EI_CLASS] != ELFCLASS64) {
+    return -1;
+  }
+
+  if (ehdr.e_phnum > 0) {
+    size_t ph_end = 0;
+    uint64_t ph_bytes = (uint64_t)ehdr.e_phnum * (uint64_t)sizeof(Elf64_Phdr);
+    if (ehdr.e_phentsize != sizeof(Elf64_Phdr) ||
+        ehdr.e_phoff < sizeof(Elf64_Ehdr) ||
+        checked_range_end(ehdr.e_phoff, ph_bytes, len, &ph_end) != 0) {
+      return -1;
+    }
+    for (uint16_t i = 0; i < ehdr.e_phnum; i++) {
+      Elf64_Phdr ph;
+      memcpy(&ph, buf + ehdr.e_phoff + (size_t)i * sizeof(ph), sizeof(ph));
+      if (ph.p_filesz == 0) {
+        continue;
+      }
+      size_t end = 0;
+      if (checked_range_end(ph.p_offset, ph.p_filesz, len, &end) != 0) {
+        return -1;
+      }
+    }
+  }
+
+  if (ehdr.e_shnum > 0) {
+    size_t sh_end = 0;
+    uint64_t sh_bytes = (uint64_t)ehdr.e_shnum * (uint64_t)sizeof(Elf64_Shdr);
+    if (ehdr.e_shentsize != sizeof(Elf64_Shdr) ||
+        ehdr.e_shoff < sizeof(Elf64_Ehdr) ||
+        checked_range_end(ehdr.e_shoff, sh_bytes, len, &sh_end) != 0) {
+      return -1;
+    }
+    for (uint16_t i = 0; i < ehdr.e_shnum; i++) {
+      Elf64_Shdr sh;
+      memcpy(&sh, buf + ehdr.e_shoff + (size_t)i * sizeof(sh), sizeof(sh));
+      if (sh.sh_type == SHT_NOBITS || sh.sh_size == 0) {
+        continue;
+      }
+      size_t end = 0;
+      if (checked_range_end(sh.sh_offset, sh.sh_size, len, &end) != 0) {
+        return -1;
+      }
+    }
+  }
+
+  return 0;
+}
+
+int wkal_elfldr_read_elf_fd(int fd,
+                            size_t max_size,
+                            uint8_t **out_buf,
+                            size_t *out_size) {
+  if (fd < 0 || !out_buf || !out_size || max_size < sizeof(Elf64_Ehdr)) {
+    errno = EINVAL;
+    return -1;
+  }
+  *out_buf = NULL;
+  *out_size = 0;
+
+  Elf64_Ehdr ehdr;
+  if (recv_exact(fd, &ehdr, sizeof(ehdr)) != 0) {
+    return -1;
+  }
+
+  if (ehdr.e_ident[0] != 0x7f || ehdr.e_ident[1] != 'E' ||
+      ehdr.e_ident[2] != 'L'  || ehdr.e_ident[3] != 'F' ||
+      ehdr.e_ident[EI_CLASS] != ELFCLASS64) {
+    errno = ENOEXEC;
+    return -1;
+  }
+
+  if (ehdr.e_phnum > 0 && ehdr.e_phentsize != sizeof(Elf64_Phdr)) {
+    errno = ENOEXEC;
+    return -1;
+  }
+  if (ehdr.e_shnum > 0 && ehdr.e_shentsize != sizeof(Elf64_Shdr)) {
+    errno = ENOEXEC;
+    return -1;
+  }
+
+  size_t initial_size = sizeof(Elf64_Ehdr);
+  if (ehdr.e_phnum > 0) {
+    size_t ph_end = 0;
+    uint64_t ph_bytes = (uint64_t)ehdr.e_phnum * (uint64_t)sizeof(Elf64_Phdr);
+    if (ehdr.e_phoff < sizeof(Elf64_Ehdr) ||
+        checked_range_end(ehdr.e_phoff, ph_bytes, max_size, &ph_end) != 0) {
+      errno = ENOEXEC;
+      return -1;
+    }
+    if (ph_end > initial_size) {
+      initial_size = ph_end;
+    }
+  }
+  if (ehdr.e_shnum > 0) {
+    size_t sh_end = 0;
+    uint64_t sh_bytes = (uint64_t)ehdr.e_shnum * (uint64_t)sizeof(Elf64_Shdr);
+    if (ehdr.e_shoff < sizeof(Elf64_Ehdr) ||
+        checked_range_end(ehdr.e_shoff, sh_bytes, max_size, &sh_end) != 0) {
+      errno = ENOEXEC;
+      return -1;
+    }
+    if (sh_end > initial_size) {
+      initial_size = sh_end;
+    }
+  }
+
+  uint8_t *buf = (uint8_t *)malloc(initial_size);
+  if (!buf) {
+    return -1;
+  }
+
+  memcpy(buf, &ehdr, sizeof(ehdr));
+  if (initial_size > sizeof(ehdr)) {
+    if (recv_exact(fd, buf + sizeof(ehdr), initial_size - sizeof(ehdr)) != 0) {
+      free(buf);
+      return -1;
+    }
+  }
+
+  size_t total_end = initial_size;
+
+  if (ehdr.e_phnum > 0) {
+    const Elf64_Phdr *phdr = (const Elf64_Phdr *)(buf + ehdr.e_phoff);
+    for (uint16_t i = 0; i < ehdr.e_phnum; i++) {
+      if (phdr[i].p_filesz == 0) {
+        continue;
+      }
+      size_t end = 0;
+      if (checked_range_end(phdr[i].p_offset, phdr[i].p_filesz, max_size, &end) != 0) {
+        free(buf);
+        errno = ENOEXEC;
+        return -1;
+      }
+      if (end > total_end) {
+        total_end = end;
+      }
+    }
+  }
+
+  if (ehdr.e_shnum > 0) {
+    const Elf64_Shdr *shdr = (const Elf64_Shdr *)(buf + ehdr.e_shoff);
+    for (uint16_t i = 0; i < ehdr.e_shnum; i++) {
+      if (shdr[i].sh_type == SHT_NOBITS || shdr[i].sh_size == 0) {
+        continue;
+      }
+      size_t end = 0;
+      if (checked_range_end(shdr[i].sh_offset, shdr[i].sh_size, max_size, &end) != 0) {
+        free(buf);
+        errno = ENOEXEC;
+        return -1;
+      }
+      if (end > total_end) {
+        total_end = end;
+      }
+    }
+  }
+
+  if (total_end > initial_size) {
+    uint8_t *grown = (uint8_t *)realloc(buf, total_end);
+    if (!grown) {
+      free(buf);
+      return -1;
+    }
+    buf = grown;
+    if (recv_exact(fd, buf + initial_size, total_end - initial_size) != 0) {
+      free(buf);
+      return -1;
+    }
+  }
+
+  *out_buf = buf;
+  *out_size = total_end;
+  return 0;
+}
+
+int wkal_elfldr_read_self_fd(int fd,
+                             size_t max_size,
+                             uint8_t **out_buf,
+                             size_t *out_size) {
+  if (fd < 0 || !out_buf || !out_size || max_size < sizeof(wkal_self_head_t)) {
+    errno = EINVAL;
+    return -1;
+  }
+  *out_buf = NULL;
+  *out_size = 0;
+
+  wkal_self_head_t head;
+  if (recv_peek_exact(fd, &head, sizeof(head)) != 0) {
+    return -1;
+  }
+
+  if (head.magic != WKAL_ELFLDR_MAGIC_PS4_SELF &&
+      head.magic != WKAL_ELFLDR_MAGIC_PS5_SELF) {
+    errno = ENOEXEC;
+    return -1;
+  }
+  if (head.file_size < sizeof(head) || head.file_size > (uint64_t)max_size) {
+    errno = EFBIG;
+    return -1;
+  }
+
+  size_t size = (size_t)head.file_size;
+  uint8_t *buf = (uint8_t *)malloc(size);
+  if (!buf) {
+    return -1;
+  }
+
+  if (recv_exact(fd, buf, size) != 0) {
+    free(buf);
+    return -1;
+  }
+
+  *out_buf = buf;
+  *out_size = size;
+  return 0;
+}
+
+static int read_uri_line(int fd, char *out, size_t cap) {
+  if (!out || cap < 2) {
+    return -1;
+  }
+
+  size_t i = 0;
+  while (i + 1 < cap) {
+    char c = 0;
+    ssize_t n = read(fd, &c, 1);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return -1;
+    }
+    if (n == 0 || c == '\n') {
+      out[i] = '\0';
+      return 0;
+    }
+    if (c == '\r') {
+      continue;
+    }
+    if (c == '\0') {
+      return -1;
+    }
+    out[i++] = c;
+  }
+  return -1;
+}
+
+void wkal_elfldr_handle_connection(int fd, const wkal_elfldr_ops_t *ops) {
+  if (fd < 0 || !ops) {
+    return;
+  }
+
+  uint8_t magic_bytes[4];
+  if (recv_peek_exact(fd, magic_bytes, sizeof(magic_bytes)) != 0) {
+    proto_logf(ops, "elfldr-loopback: failed to peek payload magic");
+    write_err(fd, "[elfldr.elf] Unknown payload format\r\n");
+    return;
+  }
+
+  uint32_t magic = read_u32_le(magic_bytes);
+  wkal_elfldr_kind_t kind = wkal_elfldr_classify_magic(magic);
+
+  if (kind == WKAL_ELFLDR_KIND_REJECTED_HTTP) {
+    proto_logf(ops, "elfldr-loopback: rejected HTTP/remote request on 127.0.0.1:9021");
+    write_err(fd, "[elfldr.elf] HTTP and remote URIs are disabled\r\n");
+    return;
+  }
+  if (kind == WKAL_ELFLDR_KIND_UNKNOWN) {
+    proto_logf(ops, "elfldr-loopback: unknown magic 0x%08x", magic);
+    write_err(fd, "[elfldr.elf] Unknown payload format\r\n");
+    return;
+  }
+
+  uint8_t *buf = NULL;
+  size_t len = 0;
+  char *filename = NULL;
+  char *args = NULL;
+  int pipe_enabled = 1;
+
+  if (kind == WKAL_ELFLDR_KIND_URI_FILE) {
+    char uri[WKAL_ELFLDR_MAX_URI_LEN + 1];
+    char *path = NULL;
+    if (read_uri_line(fd, uri, sizeof(uri)) != 0 ||
+        wkal_elfldr_parse_file_uri(uri, &path, &filename, &args, &pipe_enabled) != 0 ||
+        wkal_elfldr_read_file(path, WKAL_ELFLDR_MAX_PAYLOAD_SIZE, &buf, &len) != 0) {
+      free(path);
+      free(filename);
+      free(args);
+      proto_logf(ops, "elfldr-loopback: failed to read file URI payload");
+      write_err(fd, "[elfldr.elf] Error reading file URI payload\r\n");
+      return;
+    }
+    free(path);
+  } else if (kind == WKAL_ELFLDR_KIND_ELF) {
+    if (wkal_elfldr_read_elf_fd(fd, WKAL_ELFLDR_MAX_PAYLOAD_SIZE, &buf, &len) != 0) {
+      proto_logf(ops, "elfldr-loopback: failed to read ELF payload");
+      write_err(fd, "[elfldr.elf] Error reading ELF payload\r\n");
+      return;
+    }
+    filename = strdup("payload.elf");
+    args = strdup("");
+  } else {
+    if (wkal_elfldr_read_self_fd(fd, WKAL_ELFLDR_MAX_PAYLOAD_SIZE, &buf, &len) != 0) {
+      proto_logf(ops, "elfldr-loopback: failed to read SELF payload");
+      write_err(fd, "[elfldr.elf] Error reading SELF payload\r\n");
+      return;
+    }
+    filename = strdup("payload.self");
+    args = strdup("");
+  }
+
+  if (!filename || !args || !buf || len < 4) {
+    free(filename);
+    free(args);
+    free(buf);
+    write_err(fd, "[elfldr.elf] Error preparing payload\r\n");
+    return;
+  }
+
+  uint32_t payload_magic = read_u32_le(buf);
+  wkal_elfldr_kind_t payload_kind = wkal_elfldr_classify_magic(payload_magic);
+
+  char *argv[WKAL_ELFLDR_MAX_ARGS + 2];
+  memset(argv, 0, sizeof(argv));
+  argv[0] = filename;
+
+  int argc = wkal_elfldr_split_args(args, argv + 1, WKAL_ELFLDR_MAX_ARGS);
+  if (argc < 0) {
+    free(filename);
+    free(args);
+    free(buf);
+    write_err(fd, "[elfldr.elf] Error parsing arguments\r\n");
+    return;
+  }
+
+  int stdio_fd = pipe_enabled ? fd : -1;
+  pid_t pid = -1;
+
+  /* Clear the request-phase I/O timeouts before duplicating the socket into
+   * the spawned child's stdin/stdout/stderr so long-running payloads do not
+   * inherit spurious 15 s EAGAIN errors. */
+  if (stdio_fd >= 0) {
+    struct timeval no_timeout;
+    no_timeout.tv_sec = 0;
+    no_timeout.tv_usec = 0;
+    (void)setsockopt(stdio_fd, SOL_SOCKET, SO_RCVTIMEO, &no_timeout, sizeof(no_timeout));
+    (void)setsockopt(stdio_fd, SOL_SOCKET, SO_SNDTIMEO, &no_timeout, sizeof(no_timeout));
+  }
+
+  if (payload_kind == WKAL_ELFLDR_KIND_ELF) {
+    if (wkal_elfldr_validate_elf_buf(buf, len) != 0) {
+      proto_logf(ops, "elfldr-loopback: ELF failed bounds validation (%s)", filename);
+    } else if (ops->sanity_check && ops->sanity_check(buf, len) != 0) {
+      proto_logf(ops, "elfldr-loopback: ELF failed sanity check (%s)", filename);
+    } else if (ops->spawn_elf) {
+      pid = ops->spawn_elf(stdio_fd, argv, buf, len);
+    }
+  } else if (payload_kind == WKAL_ELFLDR_KIND_PS4_SELF ||
+             payload_kind == WKAL_ELFLDR_KIND_PS5_SELF) {
+    if (ops->spawn_self) {
+      pid = ops->spawn_self(stdio_fd, argv, buf, len);
+    }
+  } else {
+    proto_logf(ops, "elfldr-loopback: unsupported payload file format (%s)", filename);
+  }
+
+  if (pid <= 0) {
+    write_err(fd, "[elfldr.elf] Error spawning payload\r\n");
+  }
+
+  for (int i = 1; i <= argc; i++) {
+    free(argv[i]);
+  }
+  free(filename);
+  free(args);
+  free(buf);
+}

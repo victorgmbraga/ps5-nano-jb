@@ -2,9 +2,10 @@
 
 This repository installs the unified offline PS5 homescreen jailbreak shortcut
 (`WKKS00001`, **Nano JB**) bundling a modular HTML page built from
-`third_party/ps5-webkit-remote-loader` and an embedded one-shot launcher for
-**kstuff-ng** + **ShadowMountPlus** + **nanoDNS** (with automatic `127.0.0.1`
-DNS setup and automatic companion installation of **PS5 Nano Store**).
+`third_party/ps5-webkit-remote-loader` and an embedded launcher for
+**kstuff-ng** + **ShadowMountPlus** + **nanoDNS** + a hardened loopback
+**ELF Loader** (`127.0.0.1:9021`, with automatic `127.0.0.1` DNS setup and
+automatic companion installation of **PS5 Nano Store**).
 
 Remote-loader owns WebKit, the Wobkot firmware implementation, native-call ROP,
 Relapse, the shared native installer helpers, and the SDK Docker recipe. This
@@ -43,7 +44,16 @@ The homescreen page runs `frontend/autoloader/app.js` directly:
    signature-based `SceShellCore` service-ID whitespace guard in RAM, waits
    briefly for WebKit/kernel memory pressure to settle, and then executes the
    unified payload plan (`launcher/runner_plan.c`):
-   `kstuff.elf` → `shadowmountplus.elf` → `nanodns.elf`. (Local DNS `127.0.0.1`
+   `kstuff.elf` → `shadowmountplus.elf` → `nanodns.elf` → `elfldr.elf`
+   (when `local_elfldr` is enabled, `tools/build_launcher.sh` compiles
+   `launcher/elfldr_loopback.c` + `launcher/elfldr_loopback_proto.c` into
+   `elfldr-loopback.elf` and appends it compressed to `payload_table.h`).
+   `elfldr-loopback.elf` binds strictly to `127.0.0.1:9021`, rejects HTTP
+   methods and remote `http(s)://` URIs, enforces a 64 MiB size cap and 15 s
+   socket I/O timeout, and accepts raw ELF, PS4/PS5 SELF, and local `file:/`
+   URIs so native on-console apps like ProsperoStore work out of the box without
+   opening a LAN port. Because it runs as `elfldr.elf`, launching the LAN-facing
+   **ELF Loader** from **Nano Store** replaces it cleanly on demand. (Local DNS `127.0.0.1`
    configuration is performed once during installation, not on every launch, so
    any manual PS5 DNS settings are preserved across reboots.) When staging
    `shadowmountplus.elf`, `tools/build_launcher.sh` replaces its embedded
@@ -67,7 +77,7 @@ The homescreen page runs `frontend/autoloader/app.js` directly:
    that freezes `NPXS40002`'s `rnps-home-ui:query-cache:` fast-boot snapshot
    while hidden, then reloads `NPXS40002` (HomeUI) in place so `WKKS00001`
    disappears until the next reboot without writing to `app.db`, `appinfo.db`,
-   or overwriting the fast-boot experience cache. There is no listener and
+   or overwriting the fast-boot experience cache. `runner.elf` then exits and
    `app.js` triggers a `window.close()` fallback when done.
 
 When `payload.deduplicate` is enabled (the default), the launcher skips spawning
@@ -217,6 +227,11 @@ operations are redirected into a temporary tree.
 - `tools/test_combo_runner.py` — compiles and runs host unit tests for
   compressed sequential multi-payload execution, deduplication, retry-on-early-exit,
   delays, and required-step failure aborting.
+- `tools/test_elfldr_loopback.py` — compiles and runs host unit tests for
+  `launcher/elfldr_loopback_proto.c`: `127.0.0.1:9021` loopback binding, raw
+  ELF64 (standard, trailing sections, and stripped) and SELF framing, `file:/`
+  URI parsing (`args`/`pipe`), HTTP and `http(s)://` rejection, and size/bounds
+  guards.
 - `tools/test_shellcore_guard.py` — checks the `SceShellCore` signature matcher.
 - `tools/test_shellui_hide.py` — validates the RAM-only `SceShellUI` hider's
   Title ID gate, SQL `WHERE` rewriter, XOM-safe jumps, prologue validator,

@@ -6,6 +6,7 @@
 
 #include "browser_close_test_stubs.h"
 #include "browser_close.h"
+#include "proc_find.h"
 
 typedef struct {
     unsigned int size;
@@ -153,10 +154,16 @@ static void reset_state(void) {
     sysctl_data_calls = 0;
 }
 
-static void add_proc(int structsize, const char *comm) {
+static void add_proc_ex(int structsize, pid_t pid, const char *comm, const char *tdname) {
     struct kinfo_proc *ki = &fake_procs[fake_proc_count++];
     ki->ki_structsize = structsize;
-    snprintf(ki->ki_comm, sizeof(ki->ki_comm), "%s", comm);
+    ki->ki_pid = pid;
+    snprintf(ki->ki_comm, sizeof(ki->ki_comm), "%s", comm ? comm : "");
+    snprintf(ki->ki_tdname, sizeof(ki->ki_tdname), "%s", tdname ? tdname : "");
+}
+
+static void add_proc(int structsize, const char *comm) {
+    add_proc_ex(structsize, (pid_t)(1000 + fake_proc_count), comm, comm);
 }
 
 int main(void) {
@@ -253,6 +260,21 @@ int main(void) {
     assert(wkal_browser_is_running() == -1);
     assert(wkal_wait_browser_closed(200u) == 0);
     assert(sleep_total_ms == 200u);
+
+    /* 11. Shared wkal_find_pid matches ki_comm or ki_tdname, skips self,
+     *     retries ENOMEM, and distinguishes absent (0) from error (-1). */
+    reset_state();
+    add_proc_ex((int)sizeof(struct kinfo_proc), getpid(), "elfldr.elf", "elfldr.elf");
+    assert(wkal_find_pid("elfldr.elf") == 0);
+
+    add_proc_ex((int)sizeof(struct kinfo_proc), 777, "SceSpZeroConf", "elfldr.elf");
+    sysctl_fail_enomem_count = 1;
+    assert(wkal_find_pid("elfldr.elf") == 777);
+    assert(wkal_find_pid("SceSpZeroConf") == 777);
+    assert(wkal_find_pid("missing.elf") == 0);
+
+    sysctl_always_fail_errno = EIO;
+    assert(wkal_find_pid("elfldr.elf") == -1);
 
     return 0;
 }

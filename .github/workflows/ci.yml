@@ -37,6 +37,7 @@ jobs:
 
       - name: Run offline tests
         run: |
+          bash -n build_release.sh tools/*.sh dns-host/*.sh
           node --check frontend/autoloader/app.js
           make test
 

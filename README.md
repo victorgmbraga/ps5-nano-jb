@@ -36,7 +36,9 @@ Both shortcuts can coexist with the original
 
 **Nano JB** bundles [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` →
 [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.17beta13b` →
-[nanoDNS](https://github.com/drakmor/nanoDNS) `0.4a`.
+[nanoDNS](https://github.com/drakmor/nanoDNS) `0.4a` → a built-in hardened
+loopback **ELF Loader** (`127.0.0.1:9021`) for native on-console apps such as
+ProsperoStore.
 
 **Nano Store** runs on the console at `127.0.0.1:18199`. It can install, update,
 or uninstall Nano JB and these utility shortcuts — ELF Loader, FTP, SMB, Web Server,
@@ -77,9 +79,9 @@ Installs **Nano JB** (`kstuff-ng + ShadowMountPlus + nanoDNS`) **and** **Nano St
 
 After the one-time install, launch **Nano JB** from the **Games** tab.
 
-The browser stays intentionally blank during execution, runs Wobkot Relapse, closes back to Home, starts `kstuff-ng` → `ShadowMountPlus` → `nanoDNS` in order, and hides the tile in `SceShellUI` RAM until the next reboot (without modifying your PS5 DNS settings on subsequent launches).
+The browser stays intentionally blank during execution, runs Wobkot Relapse, closes back to Home, starts `kstuff-ng` → `ShadowMountPlus` → `nanoDNS` → local `elfldr` (`127.0.0.1:9021`) in order, and hides the tile in `SceShellUI` RAM until the next reboot (without modifying your PS5 DNS settings on subsequent launches).
 
-A disposable runner holds the three compressed payloads. The launcher applies
+A disposable runner holds the compressed payloads. The launcher applies
 a RAM-only `SceShellCore` crash guard before starting them in a single run.
 
 ### Why does the shortcut disappear?
@@ -96,6 +98,12 @@ After reboot, Nano JB returns to the first slot in Games
 Open **Nano Store** on your PS5 and click **Update Installed** — it fetches the latest `ps5-nano-jb` release and updates **Nano JB** in place (skipping the bundled companion installer automatically when an equal or newer **Nano Store** is already installed). You can also send `nano-jb_vN.elf` directly via `elfldr`.
 
 ## Security & Hardening
+
+### Built-in loopback ELF Loader (`127.0.0.1:9021`)
+
+- Binds strictly to `127.0.0.1:9021` (loopback only — never exposed on the LAN).
+- Rejects HTTP requests (`GET`, `POST`, etc.) and remote `http(s)://` URIs so web pages cannot trigger payloads through the PS5 browser; accepts only raw ELF, PS4/PS5 SELF, and local `file:/` URIs with a 64 MiB cap and 15 s socket I/O timeout.
+- Uses process name `elfldr.elf` so launching **ELF Loader** from **Nano Store** replaces it cleanly if you explicitly want LAN `:9021` access.
 
 ### Installer HTTP server
 
@@ -137,8 +145,8 @@ Build the unified installer ELF using **Docker** or **rootless Podman** (builds 
 # Unified Nano JB + Nano Store companion installer (default)
 ./build_release.sh
 
-# Optional overrides (e.g. disable companion installer or auto-hide)
-COMPANION_INSTALLER=0 HIDE_AFTER_LAUNCH=0 ./build_release.sh
+# Optional overrides (e.g. disable companion installer, auto-hide, or loopback elfldr)
+COMPANION_INSTALLER=0 HIDE_AFTER_LAUNCH=0 LOCAL_ELFLDR=0 ./build_release.sh
 ```
 
 ### Makefile targets

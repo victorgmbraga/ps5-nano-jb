@@ -123,5 +123,42 @@ function loadRunner(options = {}) {
       'src/http_server.c should still gate the manifest per request: ' + present);
   }
 
+  // DNS host countdown page firmware gate (3.00-13.60):
+  const countdownHtml = fs.readFileSync('dns-host/countdown.html', 'utf8');
+  const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(countdownHtml);
+  assert(scriptMatch, 'dns-host/countdown.html must contain an inline script');
+  function runCountdown(ua) {
+    let intervals = 0;
+    let tickFn = null;
+    let redirected = null;
+    const els = {
+      timer: { textContent: '5', style: {} },
+      msg: { textContent: '' },
+      btnCancel: { className: 'btn-cancel', focus: () => {} },
+    };
+    const sb = {
+      navigator: { userAgent: ua },
+      location: { search: '', replace: (u) => { redirected = u; } },
+      URLSearchParams,
+      document: { getElementById: (id) => els[id] },
+      setInterval: (fn) => { intervals++; tickFn = fn; return 1; },
+      clearInterval: () => {},
+    };
+    sb.window = sb;
+    vm.createContext(sb);
+    vm.runInContext(scriptMatch[1], sb);
+    return { intervals, tickFn, redirected: () => redirected, els };
+  }
+  const cdUnsupported = runCountdown('Mozilla/5.0 (PlayStation; PlayStation 5/14.00)');
+  assert.equal(cdUnsupported.intervals, 0, 'Unsupported FW must not start countdown');
+  assert(cdUnsupported.els.msg.textContent.includes('Unsupported PS5 firmware 14.00'),
+    'Unsupported FW must show clear message in countdown.html');
+  assert.equal(cdUnsupported.redirected(), null, 'Unsupported FW must not redirect');
+
+  const cdSupported = runCountdown('Mozilla/5.0 (PlayStation; PlayStation 5/11.60)');
+  assert.equal(cdSupported.intervals, 1, 'Supported FW must start countdown');
+  for (let i = 0; i < 5; i++) cdSupported.tickFn();
+  assert.equal(cdSupported.redirected(), '/run/index.html', 'Countdown must redirect to /run/index.html');
+
   console.log('Direct runner checks passed: silent Wobkot/Relapse dispatch, auto-close, and per-request manifest gate.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

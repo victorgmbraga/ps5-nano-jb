@@ -12,6 +12,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STUB_HEADER = """#pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
+#include <unistd.h>
 
 #define CTL_KERN 1
 #define KERN_PROC 14
@@ -19,7 +21,9 @@ STUB_HEADER = """#pragma once
 
 struct kinfo_proc {
     int ki_structsize;
+    pid_t ki_pid;
     char ki_comm[20];
+    char ki_tdname[20];
 };
 
 int sysctl(int *mib, unsigned int miblen, void *oldp, size_t *oldlenp,
@@ -54,6 +58,7 @@ def main():
                 "-I" + directory,
                 "-I" + os.path.join(ROOT, "include"),
                 os.path.join(ROOT, "src", "browser_close.c"),
+                os.path.join(ROOT, "src", "proc_find.c"),
                 os.path.join(ROOT, "tools", "test_browser_close.c"),
                 "-o",
                 binary,

@@ -20,12 +20,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
-#include <sys/sysctl.h>
-#include <sys/user.h>
 #include <unistd.h>
 
 #include "wkali.h"
 #include "browser_close.h"
+#include "proc_find.h"
 #if WKAL_HAS_COMPANION_INSTALLER
 #include "companion_install.h"
 #endif
@@ -49,7 +48,6 @@ static void init_loopback_addr(void) {
 #endif
 }
 
-#define WKALI_SYSCTL_MAX_CAP        (32u * 1024u * 1024u)
 #define WKALI_IDLE_TIMEOUT_MS       (120LL * 1000LL)
 #define WKALI_BROWSER_GONE_GRACE_MS (15LL * 1000LL)
 #define WKALI_TERM_WAIT_TICKS       50 /* 5.0 s at 100 ms ticks */
@@ -62,83 +60,15 @@ static void on_sigterm(int sig) {
     sigterm_received = 1;
 }
 
-static pid_t find_pid(const char *name) {
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
-    pid_t mypid = getpid();
-    pid_t pid = -1;
-    uint8_t *buf = NULL;
-    size_t buf_size = 0;
-    size_t cap = 0;
-
-    for (int attempt = 0; attempt < 6; attempt++) {
-        if (cap == 0) {
-            size_t probe = 0;
-            if (sysctl(mib, 4, NULL, &probe, NULL, 0) != 0 || probe == 0) {
-                if (errno == EINTR)
-                    continue;
-                installer_log("[WKALI] sysctl failed (errno=%d)\n", errno);
-                return -1;
-            }
-            if (probe > WKALI_SYSCTL_MAX_CAP)
-                return -1;
-            size_t extra = (probe / 2u) + 65536u;
-            cap = (extra > WKALI_SYSCTL_MAX_CAP - probe)
-                      ? WKALI_SYSCTL_MAX_CAP
-                      : (probe + extra);
-        }
-
-        buf = malloc(cap);
-        if (!buf) {
-            installer_log("[WKALI] malloc failed\n");
-            return -1;
-        }
-
-        buf_size = cap;
-        if (sysctl(mib, 4, buf, &buf_size, NULL, 0) == 0)
-            break;
-
-        int err = errno;
-        free(buf);
-        buf = NULL;
-        if (err == ENOMEM && cap < WKALI_SYSCTL_MAX_CAP) {
-            size_t bump = (cap / 2u) + 65536u;
-            cap = (bump > WKALI_SYSCTL_MAX_CAP - cap)
-                      ? WKALI_SYSCTL_MAX_CAP
-                      : (cap + bump);
-            continue;
-        }
-        if (err == EINTR)
-            continue;
-        installer_log("[WKALI] sysctl failed (errno=%d)\n", err);
-        return -1;
-    }
-
-    if (!buf)
-        return -1;
-
-    for (size_t off = 0; off + sizeof(struct kinfo_proc) <= buf_size;) {
-        struct kinfo_proc *ki = (struct kinfo_proc *)(buf + off);
-        if (ki->ki_structsize < (int)sizeof(struct kinfo_proc) ||
-            off + (size_t)ki->ki_structsize > buf_size) {
-            break;
-        }
-        if (ki->ki_pid != mypid &&
-            (strncmp(ki->ki_tdname, name, sizeof(ki->ki_tdname)) == 0 ||
-             strncmp(ki->ki_comm, name, sizeof(ki->ki_comm)) == 0)) {
-            pid = ki->ki_pid;
-        }
-        off += (size_t)ki->ki_structsize;
-    }
-
-    free(buf);
-    return pid;
-}
-
 static int stop_previous_instances(const char *name) {
     for (int round = 0; round < WKALI_MAX_KILL_ROUNDS; round++) {
-        pid_t pid = find_pid(name);
-        if (pid <= 0)
+        pid_t pid = wkal_find_pid(name);
+        if (pid == 0)
             return 0;
+        if (pid < 0) {
+            installer_log("[WKALI] wkal_find_pid(%s) failed\n", name);
+            return -1;
+        }
 
         /* Ask the previous instance to shut down cleanly first so any active
          * SQLite or file write completes without truncation. */
@@ -171,7 +101,7 @@ static int stop_previous_instances(const char *name) {
         usleep(500000);
     }
 
-    if (find_pid(name) > 0) {
+    if (wkal_find_pid(name) != 0) {
         installer_log("[WKALI] Previous instance still running after %d attempts\n",
                       WKALI_MAX_KILL_ROUNDS);
         return -1;

@@ -10,6 +10,7 @@
   "sort_priority": 50,
   "hide_after_launch": true,
   "configure_local_dns": true,
+  "local_elfldr": true,
   "companion_installer": {
     "name": "Nano Store",
     "profile_id": "nano-store",
@@ -64,6 +65,7 @@
       "deduplicate": true,
       "retry_on_early_exit": true,
       "verify_ms": 1000,
+      "delay_after_ms": 500,
       "required": true
     }
   ]

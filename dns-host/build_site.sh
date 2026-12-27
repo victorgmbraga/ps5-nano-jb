@@ -21,9 +21,18 @@ ELF_DIR=""
 PROFILE_NAME="nano-jb"
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --tag) TAG="$2"; shift 2 ;;
-        --elf-dir) ELF_DIR="$2"; shift 2 ;;
-        --profile) PROFILE_NAME="$2"; shift 2 ;;
+        --tag|--elf-dir|--profile)
+            if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+                echo "Error: $1 requires a non-empty value" >&2
+                exit 1
+            fi
+            case "$1" in
+                --tag) TAG="$2" ;;
+                --elf-dir) ELF_DIR="$2" ;;
+                --profile) PROFILE_NAME="$2" ;;
+            esac
+            shift 2
+            ;;
         *) echo "Unknown argument: $1" >&2; exit 1 ;;
     esac
 done
@@ -34,7 +43,21 @@ fi
 
 mkdir -p "$ROOT/build"
 WORK="$(mktemp -d "$ROOT/build/dns-work.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+PROFILE_HDR="$ROOT/include/wkali_profile.h"
+HAD_PROFILE_HDR=0
+if [ -f "$PROFILE_HDR" ]; then
+    cp "$PROFILE_HDR" "$WORK/orig_wkali_profile.h"
+    HAD_PROFILE_HDR=1
+fi
+cleanup() {
+    if [ "$HAD_PROFILE_HDR" -eq 1 ] && [ -f "$WORK/orig_wkali_profile.h" ]; then
+        cp "$WORK/orig_wkali_profile.h" "$PROFILE_HDR"
+    else
+        rm -f "$PROFILE_HDR"
+    fi
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
 
 ELF_PREFIX="$(PROFILE="$PROFILE_NAME" python3 "$ROOT/tools/profile_config.py" --get elf_prefix)"
 
@@ -86,6 +109,7 @@ cat > "$tmp_prof" <<EOF
   "elf_prefix": "dns-${PROFILE_NAME}",
   "icon": "assets/kstuff-ng-icon.svg",
   "hide_after_launch": false,
+  "local_elfldr": false,
   "payload": {
     "name": "Nano JB",
     "process_name": "wkks.elf",
@@ -114,10 +138,9 @@ docker run --rm "${USER_ARGS[@]}" \
         rm -rf 'build/deps/${profile_id}' 'build/launcher/${profile_id}'
     "
 
-rm -f "$ROOT/include/wkali_profile.h"
-
 # Render lightweight 5-second cancelable countdown page at site/index.html
 python3 - "$ROOT" "$DNS_DIR/countdown.html" "$SITE_DIR/index.html" "$PROFILE_NAME" "$TAG" <<'PY'
+import html as html_lib
 import json, os, sys
 
 root, tmpl_path, out_path, profile_name, tag = sys.argv[1:6]
@@ -126,6 +149,8 @@ if os.path.isfile(prof_path):
     prof = json.load(open(prof_path, encoding="utf-8"))
     items = prof.get("payloads") or ([prof["payload"]] if "payload" in prof else [])
     names = [item["name"] for item in items]
+    if prof.get("local_elfldr"):
+        names.append("elfldr 127.0.0.1:9021")
     comp = prof.get("companion_installer")
     if comp and comp.get("name"):
         names.append(comp["name"])
@@ -134,7 +159,8 @@ else:
     summary = profile_name
 
 html = open(tmpl_path, encoding="utf-8").read()
-html = html.replace("[[VARIANT_SUMMARY]]", summary).replace("[[VERSION]]", tag)
+html = html.replace("[[VARIANT_SUMMARY]]", html_lib.escape(summary, quote=True))
+html = html.replace("[[VERSION]]", html_lib.escape(tag, quote=True))
 with open(out_path, "w", encoding="utf-8") as f:
     f.write(html)
 print(f"Rendered lightweight countdown {out_path} ({len(html)} bytes)")

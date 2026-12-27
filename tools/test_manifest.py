@@ -60,6 +60,10 @@ def main():
             require(e["elf"] == elf_name and e["size"] == size and e["sha256"] == sha, f"digest mismatch for {pid}")
             require(e["url"] == f"https://github.com/victorgmbraga/ps5-nano-jb/releases/download/v6/{elf_name}", "bad url")
 
+        require("elfldr 127.0.0.1:9021" in by_id["nano-jb"]["summary"],
+                "nano-jb summary must note built-in loopback elfldr")
+        require(len(by_id["nano-jb"]["summary"]) < 160,
+                f"nano-jb summary exceeds Nano Store 160-byte buffer: {len(by_id['nano-jb']['summary'])}")
         require("sets DNS 127.0.0.1 on install" in by_id["nano-jb"]["summary"],
                 "nano-jb summary must note install-time DNS 127.0.0.1 setup")
         require("installs Nano Store" in by_id["nano-jb"]["summary"],

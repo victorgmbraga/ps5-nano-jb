@@ -92,6 +92,22 @@
     var msgEl = document.getElementById('msg');
     var btnCancel = document.getElementById('btnCancel');
 
+    var match = /PlayStation 5\/(\d+\.\d+)/.exec(navigator.userAgent || '');
+    var params = typeof location !== 'undefined' && location.search && typeof URLSearchParams === 'function'
+      ? new URLSearchParams(location.search) : null;
+    var fwArg = params ? params.get('fw') : null;
+    if (!match && fwArg && /^\d+\.\d+$/.test(fwArg)) {
+      match = ['PlayStation 5/' + fwArg, fwArg];
+    }
+    var fw = match ? parseFloat(match[1]) : 0;
+    if (match && (isNaN(fw) || fw < 3.00 || fw > 13.60)) {
+      timerEl.textContent = '×';
+      timerEl.style.color = '#f87171';
+      msgEl.textContent = 'Unsupported PS5 firmware ' + match[1] + ' (supported: 3.00–13.60).';
+      btnCancel.className = 'btn-cancel hidden';
+      return;
+    }
+
     function launch() {
       if (cancelled || started) return;
       started = true;

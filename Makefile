@@ -14,7 +14,7 @@ LIBS := $(TARGET)/lib/libmicrohttpd.a -L$(TARGET)/lib -lpthread \
 # The shared installer helper follows symlinks while clearing WebKit data;
 # use the hardened product-specific cleaner instead.
 COMMON_SRCS := $(filter-out $(INSTALLER_COMMON)/webkit_cleaner.c,$(INSTALLER_COMMON_SRCS))
-SRCS := src/main.c src/http_server.c src/http_policy.c src/webkit_cleaner.c src/browser_close.c $(COMMON_SRCS)
+SRCS := src/main.c src/http_server.c src/http_policy.c src/webkit_cleaner.c src/browser_close.c src/proc_find.c $(COMMON_SRCS)
 ELF := installer.elf
 
 # Active build profile (profiles/<name>.json or path to a JSON profile).
@@ -102,6 +102,7 @@ test:
 	$(PYTHON) tools/test_webkit_cleaner.py
 	$(PYTHON) tools/test_browser_close.py
 	$(PYTHON) tools/test_combo_runner.py
+	$(PYTHON) tools/test_elfldr_loopback.py
 	$(PYTHON) tools/test_shellcore_guard.py
 	$(PYTHON) tools/test_shellui_hide.py
 	$(PYTHON) tools/test_home_placement.py
@@ -149,7 +150,7 @@ $(COMPANION_H): $(COMPANION_BIN) tools/gen_companion_asset.py
 	    --incbin-path $(COMPANION_BUILD)/companion.bin
 endif
 
-$(PAYLOAD_LAUNCHER): $(PAYLOAD_BINS) $(EXTRA_LAUNCHER_DEPS) $(PROFILE_HEADER) $(INSTALLER_COMMON)/inflate.c $(INSTALLER_COMMON)/inflate.h launcher/bootstrap.c launcher/runner.c launcher/runner_plan.c include/runner_plan.h launcher/shellcore_guard.c include/shellcore_guard.h launcher/shellui_hide.c launcher/shellui_hide_hooks.c launcher/shellui_hide_boot.S launcher/shellui_hide.ld include/shellui_hide.h include/shellui_hide_shared.h src/browser_close.c include/browser_close.h tools/build_launcher.sh $(wildcard third_party/ps5-elfldr/*.c third_party/ps5-elfldr/*.h)
+$(PAYLOAD_LAUNCHER): $(PAYLOAD_BINS) $(EXTRA_LAUNCHER_DEPS) $(PROFILE_HEADER) $(INSTALLER_COMMON)/inflate.c $(INSTALLER_COMMON)/inflate.h launcher/bootstrap.c launcher/runner.c launcher/runner_plan.c include/runner_plan.h launcher/elfldr_loopback.c launcher/elfldr_loopback_proto.c include/elfldr_loopback.h launcher/shellcore_guard.c include/shellcore_guard.h launcher/shellui_hide.c launcher/shellui_hide_hooks.c launcher/shellui_hide_boot.S launcher/shellui_hide.ld include/shellui_hide.h include/shellui_hide_shared.h src/browser_close.c include/browser_close.h src/proc_find.c include/proc_find.h tools/build_launcher.sh $(wildcard third_party/ps5-elfldr/*.c third_party/ps5-elfldr/*.h)
 	./tools/build_launcher.sh
 
 # Homescreen page: the profile's payload is embedded in the one-shot launcher,

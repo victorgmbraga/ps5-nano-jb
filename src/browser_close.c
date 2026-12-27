@@ -30,6 +30,7 @@ extern int sceUserServiceGetInitialUser(int *userId);
 #endif
 
 #include "browser_close.h"
+#include "proc_find.h"
 
 #define WKAL_BROWSER_PROCESS "SceNKWebProcess"
 #define WKAL_SHELL_UI_UTIL_PRX_EX "/system_ex/common_ex/lib/libSceShellUIUtil.sprx"
@@ -44,61 +45,9 @@ typedef struct {
 typedef int (*shell_ui_init_fn)(void);
 typedef int (*shell_ui_launch_uri_fn)(const char *, SceShellUIUtilLaunchByUriParam *);
 
-#define WKAL_BROWSER_SYSCTL_MAX_CAP (32u * 1024u * 1024u)
-
-static uint8_t *browser_sysctl_procs(size_t *out_sz) {
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
-    *out_sz = 0;
-
-    size_t cap = 0;
-    for (int attempt = 0; attempt < 6; attempt++) {
-        if (cap == 0) {
-            size_t probe = 0;
-            if (sysctl(mib, 4, NULL, &probe, NULL, 0) != 0 || probe == 0) {
-                if (errno == EINTR)
-                    continue;
-                return NULL;
-            }
-            if (probe > WKAL_BROWSER_SYSCTL_MAX_CAP)
-                return NULL;
-            size_t extra = (probe / 2u) + 65536u;
-            cap = (extra > WKAL_BROWSER_SYSCTL_MAX_CAP - probe)
-                      ? WKAL_BROWSER_SYSCTL_MAX_CAP
-                      : (probe + extra);
-        }
-
-        uint8_t *buf = malloc(cap);
-        if (!buf)
-            return NULL;
-
-        size_t got = cap;
-        if (sysctl(mib, 4, buf, &got, NULL, 0) == 0) {
-            *out_sz = got;
-            return buf;
-        }
-
-        int err = errno;
-        free(buf);
-        if (err == ENOMEM) {
-            if (cap >= WKAL_BROWSER_SYSCTL_MAX_CAP)
-                return NULL;
-            size_t bump = (cap / 2u) + 65536u;
-            cap = (bump > WKAL_BROWSER_SYSCTL_MAX_CAP - cap)
-                      ? WKAL_BROWSER_SYSCTL_MAX_CAP
-                      : (cap + bump);
-            continue;
-        }
-        if (err == EINTR)
-            continue;
-        return NULL;
-    }
-
-    return NULL;
-}
-
 int wkal_browser_is_running(void) {
     size_t buf_size = 0;
-    uint8_t *buf = browser_sysctl_procs(&buf_size);
+    uint8_t *buf = wkal_sysctl_procs(&buf_size);
     if (!buf)
         return -1;
 

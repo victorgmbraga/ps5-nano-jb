@@ -50,6 +50,7 @@ def main():
     require(default["sort_priority"] == 50, f"unexpected sort_priority: {default['sort_priority']}")
     require(default["hide_after_launch"] is True, "nano-jb must enable hide_after_launch")
     require(default["configure_local_dns"] is True, "nano-jb must enable configure_local_dns")
+    require(default["local_elfldr"] is True, "nano-jb must enable local_elfldr")
     require(len(default["payloads"]) == 3, f"expected 3 payloads, got {len(default['payloads'])}")
     require(default["payloads"][0]["process_name"] == "kstuff.elf" and default["payloads"][0]["delay_after_ms"] == 5000,
             "unexpected kstuff-ng step in nano-jb")
@@ -97,6 +98,7 @@ def main():
             "DISPLAY_LOCATION": "0",
             "SORT_PRIORITY": "0",
             "CONFIGURE_LOCAL_DNS": "0",
+            "LOCAL_ELFLDR": "0",
             "COMPANION_INSTALLER": "0",
         },
     )
@@ -106,6 +108,7 @@ def main():
     require(overridden["display_location"] is None, "DISPLAY_LOCATION=0 env override failed")
     require(overridden["sort_priority"] is None, "SORT_PRIORITY=0 env override failed")
     require(overridden["configure_local_dns"] is False, "CONFIGURE_LOCAL_DNS=0 env override failed")
+    require(overridden["local_elfldr"] is False, "LOCAL_ELFLDR=0 env override failed")
     require(overridden["companion_installer"] is None, "COMPANION_INSTALLER=0 env override failed")
 
     # Verify default nano-jb param.json includes displayLocation=138
@@ -181,6 +184,7 @@ def main():
             "#define WKAL_SORT_PRIORITY 0",
             "#define WKAL_HIDE_AFTER_LAUNCH 0",
             "#define WKAL_CONFIGURE_LOCAL_DNS 0",
+            "#define WKAL_LOCAL_ELFLDR 0",
             "#define WKAL_HAS_COMPANION_INSTALLER 0",
             "#define WKAL_HAS_SHELL_ICON 0",
         ):
@@ -384,6 +388,20 @@ def main():
         expect_profile_error(
             lambda: profile_config.load_profile(write_variant("bad_local_dns.json", lambda d: d.update(configure_local_dns="maybe")), env={}),
             "invalid configure_local_dns",
+        )
+        expect_profile_error(
+            lambda: profile_config.load_profile(write_variant("bad_local_elfldr.json", lambda d: d.update(local_elfldr="maybe")), env={}),
+            "invalid local_elfldr",
+        )
+        expect_profile_error(
+            lambda: profile_config.load_profile(
+                write_variant(
+                    "dup_local_elfldr.json",
+                    lambda d: (d.update(local_elfldr=True), d["payload"].update(process_name="elfldr.elf")),
+                ),
+                env={},
+            ),
+            "local_elfldr colliding with explicit elfldr.elf payload",
         )
         expect_profile_error(
             lambda: profile_config.load_profile(write_variant("bad_disp.json", lambda d: d.update(display_location=70000)), env={}),

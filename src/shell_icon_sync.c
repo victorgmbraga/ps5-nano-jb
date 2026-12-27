@@ -21,7 +21,7 @@
 
 static int file_differs(const char *path, const uint8_t *expected, size_t size) {
     struct stat st;
-    if (stat(path, &st) != 0)
+    if (lstat(path, &st) != 0)
         return 1;
     if (!S_ISREG(st.st_mode) || (size_t)st.st_size != size)
         return 1;
@@ -50,9 +50,15 @@ static int file_differs(const char *path, const uint8_t *expected, size_t size) 
 }
 
 static int write_bytes(const char *path, const uint8_t *data, size_t size) {
+    struct stat st;
+    if (lstat(path, &st) == 0 && !S_ISREG(st.st_mode))
+        return -1; /* Refuse to overwrite symlinks or non-regular files */
+
     char tmp_path[384];
     int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
     if (n <= 0 || (size_t)n >= sizeof(tmp_path))
+        return -1;
+    if (lstat(tmp_path, &st) == 0 && !S_ISREG(st.st_mode))
         return -1;
 
     FILE *f = fopen(tmp_path, "wb");
@@ -77,7 +83,7 @@ static int write_bytes(const char *path, const uint8_t *data, size_t size) {
 
 static int dir_exists(const char *path) {
     struct stat st;
-    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    return lstat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
 int wkal_shell_icon_sync_at(const char *apps_root,
@@ -98,21 +104,31 @@ int wkal_shell_icon_sync_at(const char *apps_root,
     char param_path[320];
     char icon_path[320];
     char apps_dir_slash[256];
-    snprintf(param_path, sizeof(param_path), "%s/%s/sce_sys/param.json",
-             apps_root, title_id);
-    snprintf(icon_path, sizeof(icon_path), "%s/%s/sce_sys/icon0.png",
-             apps_root, title_id);
-    snprintf(apps_dir_slash, sizeof(apps_dir_slash), "%s/", apps_root);
+    int n_param = snprintf(param_path, sizeof(param_path), "%s/%s/sce_sys/param.json",
+                           apps_root, title_id);
+    int n_icon = snprintf(icon_path, sizeof(icon_path), "%s/%s/sce_sys/icon0.png",
+                          apps_root, title_id);
+    int n_apps = snprintf(apps_dir_slash, sizeof(apps_dir_slash), "%s/", apps_root);
+    if (n_param <= 0 || (size_t)n_param >= sizeof(param_path) ||
+        n_icon <= 0 || (size_t)n_icon >= sizeof(icon_path) ||
+        n_apps <= 0 || (size_t)n_apps >= sizeof(apps_dir_slash)) {
+        return WKAL_SHELL_ICON_FAILED;
+    }
 
     struct stat st;
-    if (stat(param_path, &st) == 0 && S_ISREG(st.st_mode)) {
+    if (lstat(param_path, &st) == 0 && S_ISREG(st.st_mode)) {
         char meta_dir[320] = "";
         char meta_icon_path[320] = "";
         int has_meta_dir = 0;
         if (appmeta_root && appmeta_root[0] != '\0') {
-            snprintf(meta_dir, sizeof(meta_dir), "%s/%s", appmeta_root, title_id);
-            snprintf(meta_icon_path, sizeof(meta_icon_path), "%s/%s/icon0.png",
-                     appmeta_root, title_id);
+            int n_mdir = snprintf(meta_dir, sizeof(meta_dir), "%s/%s",
+                                  appmeta_root, title_id);
+            int n_micon = snprintf(meta_icon_path, sizeof(meta_icon_path),
+                                   "%s/%s/icon0.png", appmeta_root, title_id);
+            if (n_mdir <= 0 || (size_t)n_mdir >= sizeof(meta_dir) ||
+                n_micon <= 0 || (size_t)n_micon >= sizeof(meta_icon_path)) {
+                return WKAL_SHELL_ICON_FAILED;
+            }
             has_meta_dir = dir_exists(meta_dir);
         }
 
@@ -138,8 +154,10 @@ int wkal_shell_icon_sync_at(const char *apps_root,
     }
 
     if (notify_icon_path && notify_icon_path[0] != '\0') {
-        if (stat(notify_icon_path, &st) == 0 && S_ISREG(st.st_mode)) {
-            if (file_differs(notify_icon_path, icon_data, icon_size)) {
+        if (lstat(notify_icon_path, &st) == 0) {
+            if (!S_ISREG(st.st_mode)) {
+                had_error = 1;
+            } else if (file_differs(notify_icon_path, icon_data, icon_size)) {
                 if (write_bytes(notify_icon_path, icon_data, icon_size) != 0) {
                     had_error = 1;
                 } else {
