@@ -7,6 +7,11 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+/* Read a variable-sized sysctl payload into a heap buffer with bounded
+ * ENOMEM/EINTR retries. Caller must free() the returned buffer. Returns NULL
+ * on error. */
+uint8_t *wkal_sysctl_alloc(int *mib, unsigned int miblen, size_t *out_sz);
+
 /* Read the kernel process table into a heap buffer with bounded ENOMEM/EINTR
  * retries. Caller must free() the returned buffer. Returns NULL on error. */
 uint8_t *wkal_sysctl_procs(size_t *out_sz);

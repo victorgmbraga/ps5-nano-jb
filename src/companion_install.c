@@ -46,10 +46,14 @@ int wkal_companion_should_install(const char *apps_root,
 
     char param_path[320];
     char meta_path[320];
-    snprintf(param_path, sizeof(param_path), "%s/%s/sce_sys/param.json",
-             apps_root, title_id);
-    snprintf(meta_path, sizeof(meta_path), "%s/%s/sce_sys/nano_meta.txt",
-             apps_root, title_id);
+    int n_param = snprintf(param_path, sizeof(param_path), "%s/%s/sce_sys/param.json",
+                           apps_root, title_id);
+    int n_meta = snprintf(meta_path, sizeof(meta_path), "%s/%s/sce_sys/nano_meta.txt",
+                          apps_root, title_id);
+    if (n_param <= 0 || (size_t)n_param >= sizeof(param_path) ||
+        n_meta <= 0 || (size_t)n_meta >= sizeof(meta_path)) {
+        return 0;
+    }
 
     struct stat st;
     if (stat(param_path, &st) != 0)
@@ -150,6 +154,7 @@ int wkal_companion_verify_installed(const char *apps_root,
 #include "elfldr.h"
 #include "inflate.h"
 #include "installer_support.h"
+#include "proc_find.h"
 #include "wkali.h"
 
 static int enable_debug_mode(void) {
@@ -254,7 +259,7 @@ int wkal_companion_install_if_needed(void) {
         }
         if (w < 0 && errno == ECHILD) {
             if ((kill(child, 0) != 0 && errno == ESRCH) &&
-                elfldr_find_pid(WKAL_COMPANION_THREAD_NAME) <= 0) {
+                wkal_find_pid(WKAL_COMPANION_THREAD_NAME) == 0) {
                 exited = 1;
                 exit_ok = 1;
                 break;
@@ -267,6 +272,7 @@ int wkal_companion_install_if_needed(void) {
         installer_log("[WKALI] Companion %s timed out; killing pid %d\n",
                       WKAL_COMPANION_THREAD_NAME, (int)child);
         (void)kill(child, SIGKILL);
+        usleep(100000);
         (void)waitpid(child, NULL, WNOHANG);
         return WKAL_COMPANION_FAILED;
     }

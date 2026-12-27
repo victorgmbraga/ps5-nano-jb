@@ -618,9 +618,14 @@ int installer_clear_webkit_data(void) {
     extern int sceUserServiceGetForegroundUser(int *);
     extern int sceUserServiceGetInitialUser(int *);
     int user_id = -1;
-    if (sceUserServiceGetForegroundUser(&user_id) != 0 || user_id <= 0) {
+    /* PS5 SceUserServiceUserId is a 32-bit ID where only 0 and -1
+     * (SCE_USER_SERVICE_USER_ID_INVALID) are invalid; valid IDs may have bit 31
+     * set (negative as signed int). */
+    if (sceUserServiceGetForegroundUser(&user_id) != 0 ||
+        user_id == 0 || user_id == -1) {
         user_id = -1;
-        if (sceUserServiceGetInitialUser(&user_id) != 0 || user_id <= 0) {
+        if (sceUserServiceGetInitialUser(&user_id) != 0 ||
+            user_id == 0 || user_id == -1) {
             installer_log(INSTALLER_LOG_PREFIX " Cannot determine current user\n");
             return -1;
         }

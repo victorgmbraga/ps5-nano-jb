@@ -107,11 +107,11 @@ runner_plan.o: runner_plan.c runner_plan.h inflate.h
 	\$(CC) \$(CFLAGS) -c -o \$@ runner_plan.c
 browser_close.o: browser_close.c browser_close.h proc_find.h
 	\$(CC) \$(CFLAGS) -c -o \$@ browser_close.c
-shellcore_guard.o: shellcore_guard.c shellcore_guard.h
+shellcore_guard.o: shellcore_guard.c shellcore_guard.h proc_find.h
 	\$(CC) \$(CFLAGS) -c -o \$@ shellcore_guard.c
 runner.o: runner.c wkali_profile.h runner_plan.h payload_table.h browser_close.h proc_find.h shellcore_guard.h shellui_hide.h shellui_hide_shared.h notify.h \$(PAYLOAD_ASSETS)
 	\$(CC) \$(CFLAGS) -c -o \$@ runner.c
-bootstrap.o: bootstrap.c runner.elf
+bootstrap.o: bootstrap.c proc_find.h runner.elf
 	\$(CC) \$(CFLAGS) -c -o \$@ bootstrap.c
 main.o: main.c bootstrap.elf
 	\$(CC) \$(CFLAGS) -c -o \$@ main.c
@@ -126,7 +126,7 @@ runner.elf: runner.o runner_plan.o inflate.o browser_close.o proc_find.o shellco
 	\$(CC) -o \$@ \$^ -lSceUserService
 	\$(STRIP) \$@
 
-bootstrap.elf: bootstrap.o elfldr.o pt.o notify.o
+bootstrap.elf: bootstrap.o proc_find.o elfldr.o pt.o notify.o
 	\$(CC) -o \$@ \$^
 	\$(STRIP) \$@
 

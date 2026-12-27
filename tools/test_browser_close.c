@@ -188,13 +188,27 @@ int main(void) {
     assert(last_param.size == sizeof(TestUriParam));
     assert(last_param.userId == 0x10000001u);
 
-    /* 3. Foreground user 0 falls back to initial user. */
+    /* 3. Foreground user 0 or -1 falls back to initial user; MSB-set IDs stay valid. */
     reset_state();
     fg_user_value = 0;
     add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
     assert(wkal_close_browser() == 0);
     assert(ui_launch_calls == 1);
     assert(last_param.userId == 0x20000002u);
+
+    reset_state();
+    fg_user_value = -1;
+    add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
+    assert(wkal_close_browser() == 0);
+    assert(ui_launch_calls == 1);
+    assert(last_param.userId == 0x20000002u);
+
+    reset_state();
+    fg_user_value = (int)0x80000001u;
+    add_proc((int)sizeof(struct kinfo_proc), "SceNKWebProcess");
+    assert(wkal_close_browser() == 0);
+    assert(ui_launch_calls == 1);
+    assert(last_param.userId == 0x80000001u);
 
     /* 4. Module load failure tries both /system_ex and /system fallback then returns -1. */
     reset_state();

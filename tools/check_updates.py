@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -24,7 +25,7 @@ RE_VERSIONED_ASSET = re.compile(
 )
 
 
-def _fetch_releases(repo, token="", per_page=10):
+def _fetch_releases(repo, token="", per_page=10, attempts=3):
     url = f"{GITHUB_API}/repos/{repo}/releases?per_page={per_page}"
     headers = {
         "Accept": "application/vnd.github+json",
@@ -32,9 +33,21 @@ def _fetch_releases(repo, token="", per_page=10):
     }
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    last = None
+    for attempt in range(attempts):
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403, 404):
+                raise
+            last = exc
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            last = exc
+        if attempt + 1 < attempts:
+            time.sleep(1 + attempt)
+    raise last
 
 
 def _extract_sha256(asset):
@@ -104,9 +117,13 @@ def select_release_asset(releases, expected_asset, archive_member=""):
 
 def compare_profile_release(profile, releases, payload=None):
     payload = payload or profile["payload"]
+    has_multiple = (
+        len(profile.get("payloads") or []) > 1
+        or profile.get("companion_installer") is not None
+    )
     label = (
         f"{profile['id']}/{payload['name']}"
-        if len(profile.get("payloads") or []) > 1
+        if has_multiple
         else profile["id"]
     )
     archive_member = str(payload.get("archive_member") or "")
@@ -213,9 +230,13 @@ def main(argv=None):
                 results.append(compare_profile_release(profile, release_cache[repo], payload=payload))
             except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
                 errors += 1
+                has_multiple = (
+                    len(profile.get("payloads") or []) > 1
+                    or profile.get("companion_installer") is not None
+                )
                 label = (
                     f"{profile['id']}/{payload['name']}"
-                    if len(profile["payloads"]) > 1
+                    if has_multiple
                     else profile["id"]
                 )
                 results.append({

@@ -19,9 +19,8 @@
 
 #define WKAL_PROC_SYSCTL_MAX_CAP (32u * 1024u * 1024u)
 
-uint8_t *wkal_sysctl_procs(size_t *out_sz) {
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
-    if (!out_sz)
+uint8_t *wkal_sysctl_alloc(int *mib, unsigned int miblen, size_t *out_sz) {
+    if (!mib || miblen == 0 || !out_sz)
         return NULL;
     *out_sz = 0;
 
@@ -29,7 +28,7 @@ uint8_t *wkal_sysctl_procs(size_t *out_sz) {
     for (int attempt = 0; attempt < 6; attempt++) {
         if (cap == 0) {
             size_t probe = 0;
-            if (sysctl(mib, 4, NULL, &probe, NULL, 0) != 0 || probe == 0) {
+            if (sysctl(mib, miblen, NULL, &probe, NULL, 0) != 0 || probe == 0) {
                 if (errno == EINTR)
                     continue;
                 return NULL;
@@ -47,7 +46,7 @@ uint8_t *wkal_sysctl_procs(size_t *out_sz) {
             return NULL;
 
         size_t got = cap;
-        if (sysctl(mib, 4, buf, &got, NULL, 0) == 0) {
+        if (sysctl(mib, miblen, buf, &got, NULL, 0) == 0) {
             *out_sz = got;
             return buf;
         }
@@ -69,6 +68,11 @@ uint8_t *wkal_sysctl_procs(size_t *out_sz) {
     }
 
     return NULL;
+}
+
+uint8_t *wkal_sysctl_procs(size_t *out_sz) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    return wkal_sysctl_alloc(mib, 4u, out_sz);
 }
 
 pid_t wkal_find_pid(const char *name) {

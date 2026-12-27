@@ -94,13 +94,22 @@ static void test_should_install_policy(const char *tmpdir) {
                apps_root, "WKMG00001", "nano-store",
                "victorgmbraga/ps5-nano-store", "v2") == 0);
 
-    /* 7. Invalid arguments -> return 0 safely. */
+    /* 7. Invalid or over-long arguments -> return 0 safely. */
     assert(wkal_companion_should_install(
                NULL, "WKMG00001", "nano-store",
                "victorgmbraga/ps5-nano-store", "v2") == 0);
     assert(wkal_companion_should_install(
                apps_root, "BAD", "nano-store",
                "victorgmbraga/ps5-nano-store", "v2") == 0);
+    {
+        char huge_root[400];
+        memset(huge_root, 'a', sizeof(huge_root) - 1);
+        huge_root[0] = '/';
+        huge_root[sizeof(huge_root) - 1] = '\0';
+        assert(wkal_companion_should_install(
+                   huge_root, "WKMG00001", "nano-store",
+                   "victorgmbraga/ps5-nano-store", "v2") == 0);
+    }
 
     /* 8. Post-install verification rejects stale/legacy upgrades and empty param.json. */
     assert(wkal_companion_verify_installed(

@@ -9,7 +9,17 @@ SERVER_IP="${1:-${SERVER_IP:-}}"
 if [ -z "$SERVER_IP" ]; then
     SERVER_IP="$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || true)"
 fi
-if ! [[ "$SERVER_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+is_valid_ipv4() {
+    local ip="$1"
+    [[ "$ip" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+    local o
+    for o in "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"; do
+        (( 10#$o >= 0 && 10#$o <= 255 )) || return 1
+    done
+    return 0
+}
+
+if ! is_valid_ipv4 "$SERVER_IP"; then
     echo "Usage: ./setup.sh <PUBLIC_IPV4>" >&2
     exit 1
 fi
@@ -24,11 +34,12 @@ echo "Generated Corefile for ${SERVER_IP}"
 
 mkdir -p certs
 if [ ! -f certs/manuals.crt ] || [ ! -f certs/manuals.key ]; then
-    TMPDIR="$(mktemp -d)"
-    trap 'rm -rf "$TMPDIR"' EXIT
-    touch "$TMPDIR/index"
-    openssl rand -hex 16 > "$TMPDIR/serial"
-    cat > "$TMPDIR/openssl.cnf" <<EOF
+    CERT_TMPDIR="$(mktemp -d)"
+    chmod 700 "$CERT_TMPDIR"
+    trap 'rm -rf "$CERT_TMPDIR"' EXIT
+    touch "$CERT_TMPDIR/index"
+    openssl rand -hex 16 > "$CERT_TMPDIR/serial"
+    cat > "$CERT_TMPDIR/openssl.cnf" <<EOF
 [req]
 distinguished_name = dn
 x509_extensions = ext
@@ -41,23 +52,26 @@ basicConstraints = critical, CA:FALSE
 [ca]
 default_ca = local
 [local]
-database = ${TMPDIR}/index
-serial = ${TMPDIR}/serial
-new_certs_dir = ${TMPDIR}
+database = ${CERT_TMPDIR}/index
+serial = ${CERT_TMPDIR}/serial
+new_certs_dir = ${CERT_TMPDIR}
 default_md = sha256
 policy = policy
 x509_extensions = ext
 [policy]
 commonName = supplied
 EOF
-    openssl req -new -newkey rsa:2048 -nodes -sha256 \
-        -keyout certs/manuals.key -out "$TMPDIR/req.pem" \
-        -config "$TMPDIR/openssl.cnf" 2>/dev/null
+    (
+        umask 077
+        openssl req -new -newkey rsa:2048 -nodes -sha256 \
+            -keyout certs/manuals.key -out "$CERT_TMPDIR/req.pem" \
+            -config "$CERT_TMPDIR/openssl.cnf" 2>/dev/null
+    )
     STARTDATE="$(date -u -d 'yesterday' +%Y%m%d%H%M%SZ 2>/dev/null || date -u +%Y%m%d%H%M%SZ)"
     openssl ca -selfsign -batch -notext \
-        -config "$TMPDIR/openssl.cnf" \
+        -config "$CERT_TMPDIR/openssl.cnf" \
         -keyfile certs/manuals.key \
-        -in "$TMPDIR/req.pem" \
+        -in "$CERT_TMPDIR/req.pem" \
         -out certs/manuals.crt \
         -startdate "$STARTDATE" \
         -days 825 2>/dev/null

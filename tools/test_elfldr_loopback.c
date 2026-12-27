@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "elfldr_loopback.h"
@@ -142,7 +143,9 @@ static size_t build_elf_shdr_at_end(uint8_t *buf, size_t cap, uint8_t tail) {
   eh->e_ident[2] = 'L';
   eh->e_ident[3] = 'F';
   eh->e_ident[EI_CLASS] = ELFCLASS64;
+  eh->e_ident[EI_DATA] = ELFDATA2LSB;
   eh->e_type = ET_DYN;
+  eh->e_machine = EM_X86_64;
   eh->e_phoff = phoff;
   eh->e_phentsize = sizeof(Elf64_Phdr);
   eh->e_phnum = 1;
@@ -169,7 +172,8 @@ static size_t build_elf_shdr_at_end(uint8_t *buf, size_t cap, uint8_t tail) {
 
 static size_t build_elf_section_after_shdr(uint8_t *buf, size_t cap, uint8_t tail) {
   memset(buf, 0, cap);
-  size_t shoff = sizeof(Elf64_Ehdr);
+  size_t phoff = sizeof(Elf64_Ehdr);
+  size_t shoff = phoff + sizeof(Elf64_Phdr);
   size_t data_off = shoff + sizeof(Elf64_Shdr);
   size_t data_sz = 96;
   size_t total = data_off + data_sz;
@@ -181,10 +185,21 @@ static size_t build_elf_section_after_shdr(uint8_t *buf, size_t cap, uint8_t tai
   eh->e_ident[2] = 'L';
   eh->e_ident[3] = 'F';
   eh->e_ident[EI_CLASS] = ELFCLASS64;
+  eh->e_ident[EI_DATA] = ELFDATA2LSB;
   eh->e_type = ET_DYN;
+  eh->e_machine = EM_X86_64;
+  eh->e_phoff = phoff;
+  eh->e_phentsize = sizeof(Elf64_Phdr);
+  eh->e_phnum = 1;
   eh->e_shoff = shoff;
   eh->e_shentsize = sizeof(Elf64_Shdr);
   eh->e_shnum = 1;
+
+  Elf64_Phdr *ph = (Elf64_Phdr *)(buf + phoff);
+  ph->p_type = PT_LOAD;
+  ph->p_offset = data_off;
+  ph->p_filesz = data_sz;
+  ph->p_memsz = data_sz;
 
   Elf64_Shdr *sh = (Elf64_Shdr *)(buf + shoff);
   sh->sh_type = SHT_PROGBITS;
@@ -210,7 +225,9 @@ static size_t build_elf_stripped_phdr_only(uint8_t *buf, size_t cap, uint8_t tai
   eh->e_ident[2] = 'L';
   eh->e_ident[3] = 'F';
   eh->e_ident[EI_CLASS] = ELFCLASS64;
+  eh->e_ident[EI_DATA] = ELFDATA2LSB;
   eh->e_type = ET_DYN;
+  eh->e_machine = EM_X86_64;
   eh->e_phoff = phoff;
   eh->e_phentsize = sizeof(Elf64_Phdr);
   eh->e_phnum = 1;
@@ -282,6 +299,25 @@ static void test_file_uri_and_args(void) {
   for (int i = 0; i < argc; i++) {
     free(argv[i]);
   }
+
+  /* Leading escaped characters must not drop arguments. */
+  argc = wkal_elfldr_split_args("\\ foo \\\\bar baz", argv, 8);
+  assert(argc == 3);
+  assert(strcmp(argv[0], " foo") == 0);
+  assert(strcmp(argv[1], "\\bar") == 0);
+  assert(strcmp(argv[2], "baz") == 0);
+  for (int i = 0; i < argc; i++) {
+    free(argv[i]);
+  }
+
+  /* Excess arguments past max_args must still cleanly terminate the last token. */
+  char *small_argv[2];
+  argc = wkal_elfldr_split_args("one two three four", small_argv, 2);
+  assert(argc == 2);
+  assert(strcmp(small_argv[0], "one") == 0);
+  assert(strcmp(small_argv[1], "two") == 0);
+  free(small_argv[0]);
+  free(small_argv[1]);
   free(path);
   free(filename);
   free(args);
@@ -366,12 +402,18 @@ static void test_socket_elf_and_self(void) {
   /* 4. Raw PS5 SELF */
   reset_ctx();
   uint8_t self_buf[128];
-  memset(self_buf, 0xAB, sizeof(self_buf));
+  memset(self_buf, 0, sizeof(self_buf));
   uint32_t self_magic = WKAL_ELFLDR_MAGIC_PS5_SELF;
+  uint16_t self_hdr_sz = 32;
+  uint16_t self_meta_sz = 16;
   uint64_t self_sz = sizeof(self_buf);
   memcpy(self_buf, &self_magic, 4);
+  memcpy(self_buf + 12, &self_hdr_sz, 2);
+  memcpy(self_buf + 14, &self_meta_sz, 2);
   memcpy(self_buf + 16, &self_sz, 8);
   self_buf[sizeof(self_buf) - 1] = 0x5E;
+  assert(wkal_elfldr_validate_self_buf(self_buf, sizeof(self_buf)) == 0);
+  assert(wkal_elfldr_validate_self_buf(self_buf, sizeof(self_buf) - 1) == -1);
   assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
   send_all(sv[1], self_buf, sizeof(self_buf));
   wkal_elfldr_handle_connection(sv[0], &mock_ops);
@@ -381,6 +423,19 @@ static void test_socket_elf_and_self(void) {
   assert(g_ctx.last_size == sizeof(self_buf));
   assert(g_ctx.last_tail == 0x5E);
   assert(strcmp(g_ctx.last_argv[0], "payload.self") == 0);
+
+  /* 5. Reject non-x86_64, big-endian, and phdr-less ELFs cleanly. */
+  uint8_t bad_elf[512];
+  size_t bad_len = build_elf_shdr_at_end(bad_elf, sizeof(bad_elf), 0x11);
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == 0);
+  ((Elf64_Ehdr *)bad_elf)->e_ident[EI_DATA] = ELFDATA2MSB;
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+  ((Elf64_Ehdr *)bad_elf)->e_ident[EI_DATA] = ELFDATA2LSB;
+  ((Elf64_Ehdr *)bad_elf)->e_machine = EM_AARCH64;
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+  ((Elf64_Ehdr *)bad_elf)->e_machine = EM_X86_64;
+  ((Elf64_Ehdr *)bad_elf)->e_phnum = 0;
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
 }
 
 static void test_socket_file_uri_and_rejections(const char *tmp_dir) {
@@ -512,6 +567,32 @@ static void test_socket_file_uri_and_rejections(const char *tmp_dir) {
   assert(r > 0 && strstr(resp, "Error spawning payload") != NULL);
   assert(g_ctx.elf_spawns == 0);
 
+  /* Truncated SELF via file:/ must be rejected before spawn_self(). */
+  char trunc_self_path[512];
+  snprintf(trunc_self_path, sizeof(trunc_self_path), "%s/truncated.self", tmp_dir);
+  uint8_t trunc_self[64];
+  memset(trunc_self, 0, sizeof(trunc_self));
+  uint32_t smagic = WKAL_ELFLDR_MAGIC_PS5_SELF;
+  uint64_t claimed_sz = 4096;
+  memcpy(trunc_self, &smagic, 4);
+  memcpy(trunc_self + 16, &claimed_sz, 8);
+  f = fopen(trunc_self_path, "wb");
+  assert(f != NULL);
+  assert(fwrite(trunc_self, 1, sizeof(trunc_self), f) == sizeof(trunc_self));
+  fclose(f);
+
+  snprintf(uri, sizeof(uri), "file:%s\n", trunc_self_path);
+  reset_ctx();
+  assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+  send_all(sv[1], uri, strlen(uri));
+  wkal_elfldr_handle_connection(sv[0], &mock_ops);
+  close(sv[0]);
+  memset(resp, 0, sizeof(resp));
+  r = read(sv[1], resp, sizeof(resp) - 1);
+  close(sv[1]);
+  assert(r > 0 && strstr(resp, "Error spawning payload") != NULL);
+  assert(g_ctx.self_spawns == 0);
+
   /* FIFO passed via file:/ must be rejected immediately without blocking. */
   char fifo_path[512];
   snprintf(fifo_path, sizeof(fifo_path), "%s/hang.fifo", tmp_dir);
@@ -564,6 +645,7 @@ static void test_real_elf_if_provided(const char *elf_file) {
   uint8_t done = 1;
   (void)write(sv[0], &done, 1);
   close(sv[0]);
+  (void)waitpid(child, NULL, 0);
   free(net_buf);
   free(disk_buf);
 }

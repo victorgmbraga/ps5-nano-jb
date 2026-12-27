@@ -21,7 +21,7 @@
   async function isJailbroken(chain) {
     try {
       var uid = await chain.syscall(NR_GETUID);
-      return (uid.low | 0) === 0;
+      return !!uid && (uid.low | 0) === 0 && (uid.hi | 0) === 0;
     } catch (_) {
       return false;
     }

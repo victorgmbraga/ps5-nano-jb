@@ -29,8 +29,8 @@
   }
   var fw = match ? parseFloat(match[1]) : 0;
 
-  if (match && (fw < 3.00 || fw > 13.60)) {
-    showError('Unsupported firmware ' + match[1] + '.');
+  if (match && !(fw >= 3.00 && fw <= 13.60)) {
+    showError('Unsupported firmware ' + String(match[1]).slice(0, 16) + '.');
     return;
   }
 

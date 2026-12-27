@@ -73,6 +73,8 @@ int wkal_elfldr_read_file(const char *path,
 
 int wkal_elfldr_validate_elf_buf(const uint8_t *buf, size_t len);
 
+int wkal_elfldr_validate_self_buf(const uint8_t *buf, size_t len);
+
 int wkal_elfldr_read_elf_fd(int fd,
                             size_t max_size,
                             uint8_t **out_buf,

@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 
-from profile_config import load_profile
+from profile_config import load_profile, validate_png_icon
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ICON0 = os.path.join(ROOT, "assets", "icon0.png")
@@ -48,14 +48,14 @@ def rsvg_render(svg_path, size):
 
 def ql_render(svg_path, size):
     """Render via QuickLook; use a unique temp filename to dodge its cache."""
-    tmpdir = tempfile.mkdtemp(prefix="wkal-icon-")
-    tmp_svg = os.path.join(tmpdir, os.urandom(4).hex() + ".svg")
-    shutil.copyfile(svg_path, tmp_svg)
-    subprocess.run(["qlmanage", "-t", "-s", str(size), "-o", tmpdir, tmp_svg],
-                   check=True, capture_output=True)
-    rendered = os.path.join(tmpdir, os.path.basename(tmp_svg) + ".png")
-    with open(rendered, "rb") as f:
-        return f.read()
+    with tempfile.TemporaryDirectory(prefix="wkal-icon-") as tmpdir:
+        tmp_svg = os.path.join(tmpdir, os.urandom(4).hex() + ".svg")
+        shutil.copyfile(svg_path, tmp_svg)
+        subprocess.run(["qlmanage", "-t", "-s", str(size), "-o", tmpdir, tmp_svg],
+                       check=True, capture_output=True)
+        rendered = os.path.join(tmpdir, os.path.basename(tmp_svg) + ".png")
+        with open(rendered, "rb") as f:
+            return f.read()
 
 
 def find_renderer():
@@ -82,6 +82,7 @@ def main(argv=None):
     os.makedirs(os.path.dirname(os.path.abspath(output)), exist_ok=True)
 
     if source.lower().endswith(".png"):
+        validate_png_icon(source)
         shutil.copyfile(source, output)
         print(f"Copied PNG icon asset from {os.path.relpath(source, ROOT)}:")
         print(f"  {os.path.relpath(output, ROOT)} ({os.path.getsize(output)} bytes)")

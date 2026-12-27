@@ -149,7 +149,12 @@ int main(void) {
      * created for a partial cache. Nothing app-related happens at startup. */
     signal(SIGPIPE, SIG_IGN);
     signal(SIGHUP, SIG_IGN);
-    signal(SIGTERM, on_sigterm);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_sigterm;
+    sigemptyset(&sa.sa_mask);
+    (void)sigaction(SIGTERM, &sa, NULL);
+    (void)sigaction(SIGINT, &sa, NULL);
 
     /* Start the MHD daemon on loopback only, using a thread pool to handle
      * concurrent AppCache requests. MHD_OPTION_SOCK_ADDR overrides the port
@@ -161,6 +166,7 @@ int main(void) {
                               MHD_OPTION_SOCK_ADDR, &loopback_addr,
                               MHD_OPTION_THREAD_POOL_SIZE, (unsigned int)8,
                               MHD_OPTION_PER_IP_CONNECTION_LIMIT, (unsigned int)32,
+                              MHD_OPTION_CONNECTION_TIMEOUT, (unsigned int)15,
                               MHD_OPTION_END);
 
     if (NULL == daemon) {
@@ -276,7 +282,12 @@ int main(void) {
         usleep(100000); /* 100ms sleep */
     }
 
+    /* Wait for any active /install transaction (SQLite/file writes) to finish
+     * cleanly before inspecting install_completed or tearing down the server. */
+    wkal_action_lock();
     int completed = atomic_load(&install_completed);
+    wkal_action_unlock();
+
     int run_companion = 0;
 #if WKAL_HAS_COMPANION_INSTALLER
     if (completed) {
@@ -294,7 +305,7 @@ int main(void) {
         } else {
             installer_notify(WKAL_APP_NAME " v%s cached successfully!", WKAL_FULL_VERSION);
         }
-    } else {
+    } else if (!sigterm_received) {
         installer_notify(WKAL_APP_NAME " Installer: failed");
     }
     /* Give the final action response time to reach the browser. */

@@ -367,6 +367,13 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
                 MHD_add_response_header(resp, "Content-Type", "text/plain");
             http_status = MHD_HTTP_CONFLICT;
         }
+    } else if (method == NULL ||
+               (strcmp(method, "GET") != 0 && strcmp(method, "HEAD") != 0)) {
+        resp = make_text_response("Method Not Allowed\n");
+        if (!resp)
+            return MHD_NO;
+        MHD_add_response_header(resp, "Allow", "GET, HEAD");
+        http_status = MHD_HTTP_METHOD_NOT_ALLOWED;
     } else {
         const FileEntry *entry = registry_lookup(url);
         if (entry) {
@@ -455,6 +462,10 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
 
     if (!resp)
         return MHD_NO;
+
+    if (action_route(url)) {
+        MHD_add_response_header(resp, "Cache-Control", "no-store");
+    }
 
     add_cors_headers(resp, origin);
     enum MHD_Result ret = MHD_queue_response(conn, http_status, resp);

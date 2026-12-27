@@ -72,7 +72,16 @@ if [ -z "$ELF_DIR" ]; then
         -p "${ELF_PREFIX}_v*.elf"
 fi
 
-elf_file="$(ls "$ELF_DIR/${ELF_PREFIX}_v"*.elf 2>/dev/null | head -n 1 || true)"
+elf_file=""
+if [ -n "$TAG" ]; then
+    candidate="$ELF_DIR/${ELF_PREFIX}_v${TAG#v}.elf"
+    if [ -s "$candidate" ]; then
+        elf_file="$candidate"
+    fi
+fi
+if [ -z "$elf_file" ]; then
+    elf_file="$(ls -1 "$ELF_DIR/${ELF_PREFIX}_v"*.elf 2>/dev/null | sort -V | tail -n 1 || true)"
+fi
 if [ -z "$elf_file" ] || [ ! -s "$elf_file" ]; then
     echo "Error: missing installer ELF matching '${ELF_PREFIX}_v*.elf' in $ELF_DIR" >&2
     exit 1
@@ -99,44 +108,51 @@ mkdir -p "$RUN_DIR"
 
 profile_id="dns-${PROFILE_NAME}"
 tmp_prof="$WORK/${profile_id}.json"
-cat > "$tmp_prof" <<EOF
-{
-  "id": "${profile_id}",
-  "app_name": "Nano JB",
-  "title_id": "WKKS00001",
-  "port": 18182,
-  "thread_name": "wkks.elf",
-  "elf_prefix": "dns-${PROFILE_NAME}",
-  "icon": "assets/kstuff-ng-icon.svg",
-  "hide_after_launch": false,
-  "local_elfldr": false,
-  "payload": {
-    "name": "Nano JB",
-    "process_name": "wkks.elf",
-    "path": "${elf_rel}",
-    "deduplicate": false,
-    "retry_on_early_exit": false
-  }
+python3 - "$tmp_prof" "$profile_id" "$elf_rel" <<'PY'
+import json, sys
+
+out_path, profile_id, elf_rel = sys.argv[1:4]
+prof = {
+    "id": profile_id,
+    "app_name": "Nano JB",
+    "title_id": "WKKS00001",
+    "port": 18182,
+    "thread_name": "wkks.elf",
+    "elf_prefix": profile_id,
+    "icon": "assets/kstuff-ng-icon.svg",
+    "hide_after_launch": False,
+    "local_elfldr": False,
+    "payload": {
+        "name": "Nano JB",
+        "process_name": "wkks.elf",
+        "path": elf_rel,
+        "deduplicate": False,
+        "retry_on_early_exit": False,
+    },
 }
-EOF
+with open(out_path, "w", encoding="utf-8") as f:
+    json.dump(prof, f, indent=2)
+    f.write("\n")
+PY
 
 prof_rel="${tmp_prof#"$ROOT/"}"
 echo "=== Staging DNS installer page for ${PROFILE_NAME} (${TAG}) ==="
 docker run --rm "${USER_ARGS[@]}" \
     -e "PROFILE=${prof_rel}" \
     -e "BUILD_VERSION=${VERSION}" \
+    -e "DNS_PROFILE_ID=${profile_id}" \
     -v "$ROOT":/src -w /src "$IMAGE_NAME" \
-    bash -c "set -euo pipefail
+    bash -c 'set -euo pipefail
         ./tools/download_deps.sh
         ./tools/build_launcher.sh
         python3 tools/build_modular_page.py \
-            --output-dir 'dns-host/site/run' \
+            --output-dir "dns-host/site/run" \
             --loader-dir third_party/ps5-webkit-remote-loader \
-            --version '${VERSION}' \
-            --elfldr-name '${profile_id}-launcher.elf' \
-            --elfldr-bin 'build/deps/${profile_id}/${profile_id}-launcher.elf'
-        rm -rf 'build/deps/${profile_id}' 'build/launcher/${profile_id}'
-    "
+            --version "$BUILD_VERSION" \
+            --elfldr-name "${DNS_PROFILE_ID}-launcher.elf" \
+            --elfldr-bin "build/deps/${DNS_PROFILE_ID}/${DNS_PROFILE_ID}-launcher.elf"
+        rm -rf "build/deps/${DNS_PROFILE_ID}" "build/launcher/${DNS_PROFILE_ID}"
+    '
 
 # Render lightweight 5-second cancelable countdown page at site/index.html
 python3 - "$ROOT" "$DNS_DIR/countdown.html" "$SITE_DIR/index.html" "$PROFILE_NAME" "$TAG" <<'PY'

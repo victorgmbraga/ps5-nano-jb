@@ -251,6 +251,8 @@ void wkal_scg_format_site_bytes(uint8_t disp, int patched, uint8_t out[6]) {
 #include <ps5/kernel.h>
 #include <ps5/klog.h>
 
+#include "proc_find.h"
+
 #define SCG_DEBUG_AUTHID 0x4800000000010003ULL
 #define SCG_SCAN_CHUNK   (256u * 1024u)
 #define SCG_SCAN_OVERLAP 256u
@@ -320,17 +322,9 @@ static void scg_restore_debug_creds(struct scg_creds *saved) {
 }
 
 static pid_t scg_find_shellcore_pid(void) {
-  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
   size_t sz = 0;
-  if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0) {
-    return -1;
-  }
-  uint8_t *buf = malloc(sz);
+  uint8_t *buf = wkal_sysctl_procs(&sz);
   if (!buf) {
-    return -1;
-  }
-  if (sysctl(mib, 4, buf, &sz, NULL, 0) != 0) {
-    free(buf);
     return -1;
   }
 
@@ -360,15 +354,8 @@ static int scg_find_exec_range(pid_t pid, uintptr_t base,
                                uintptr_t *out_start, uintptr_t *out_end) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, pid};
   size_t sz = 0;
-  if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0 || sz == 0) {
-    return -1;
-  }
-  uint8_t *buf = malloc(sz);
+  uint8_t *buf = wkal_sysctl_alloc(mib, 4u, &sz);
   if (!buf) {
-    return -1;
-  }
-  if (sysctl(mib, 4, buf, &sz, NULL, 0) != 0) {
-    free(buf);
     return -1;
   }
 

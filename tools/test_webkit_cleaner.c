@@ -94,6 +94,12 @@ int main(int argc, char **argv) {
     fg_user_rc = 0;
     fg_user_uid = 0;
     assert(installer_clear_webkit_data() == -1);
+    fg_user_uid = -1; /* SCE_USER_SERVICE_USER_ID_INVALID */
+    assert(installer_clear_webkit_data() == -1);
+    /* Valid PS5 user ID with MSB set (negative signed int, e.g. 0x8000002a):
+     * must be accepted (returns 0 when directory does not exist, not -1). */
+    fg_user_uid = (int)0x8000002aU;
+    assert(installer_clear_webkit_data() == 0);
     fg_user_uid = 42;
     assert(path_exists(ext_18185));
 

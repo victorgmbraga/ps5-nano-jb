@@ -43,7 +43,16 @@ if [ "$ARCHIVE_SIZE" -gt "$MAX_BYTES" ]; then
     exit 1
 fi
 
-# Reject absolute paths or parent-directory traversal before extraction.
+# Reject symlinks, hardlinks, devices, FIFOs, absolute paths, and traversal
+# BEFORE extraction so malicious tar members cannot write outside STAGE.
+while IFS= read -r line; do
+    ftype="${line:0:1}"
+    if [ "$ftype" != "-" ] && [ "$ftype" != "d" ]; then
+        echo "Error: non-regular archive entry rejected: $line" >&2
+        exit 1
+    fi
+done < <(tar -tvzf "$ARCHIVE")
+
 while IFS= read -r member; do
     case "$member" in
         /*|..|../*|*/..|*/../*)

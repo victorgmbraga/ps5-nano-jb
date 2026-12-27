@@ -44,7 +44,10 @@ function setup(file, options = {}) {
     fetch: async (path, init) => {
       requests.push(path);
       requestOptions.push(init || {});
-      if (path.endsWith('__complete__')) return { text: async () => options.incomplete ? 'wrong' : 'test-version' };
+      if (path.endsWith('__complete__')) {
+        if (options.markerThrows) throw new Error('Load failed');
+        return { text: async () => options.incomplete ? 'wrong' : 'test-version' };
+      }
       return { ok: !options.requestFails };
     },
     applicationCache: options.noCache ? undefined : {
@@ -165,6 +168,25 @@ const runInstaller = options => setup('frontend/installer-page/index.html',
     assert.equal(heal.closed(), 0);
   }
 
+  // Silent one-shot self-heal when __complete__ fetch rejects (corrupt offline cache).
+  {
+    const healReject = runInstaller({ markerThrows: true });
+    healReject.listeners.cached();
+    await flush();
+    assert.deepEqual(healReject.requests, ['/app/test-version/__complete__', '/clear-webkit-data']);
+    assertAction(healReject, '/clear-webkit-data');
+    assert.equal(healReject.closed(), 0);
+  }
+
+  // If AppCache was already DOWNLOADING before listeners attached, error still self-heals.
+  {
+    const lateAttach = runInstaller({ status: 2 });
+    lateAttach.listeners.error();
+    await flush();
+    assert.deepEqual(lateAttach.requests, ['/clear-webkit-data']);
+    assertAction(lateAttach, '/clear-webkit-data');
+  }
+
   // On ?retry=1, persistent corruption must NOT loop: exit cleanly and close browser.
   for (const scenario of ['download-error', 'incomplete-marker']) {
     const retry = runInstaller({
@@ -274,7 +296,7 @@ const runInstaller = options => setup('frontend/installer-page/index.html',
     }
   }
 
-  for (const options of [{ fw: '2.50' }, { fw: '14.00' }, { search: '?fw=2.50' }]) {
+  for (const options of [{ fw: '2.50' }, { fw: '14.00' }, { search: '?fw=2.50' }, { search: '?fw=invalid' }]) {
     const unsupported = setup('frontend/pointer/index.html', options);
     await flush();
     assert.equal(unsupported.target(), undefined);

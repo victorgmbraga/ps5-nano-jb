@@ -12,7 +12,7 @@
 #define WKAL_REGMGR_NET_DNS_STR_SIZE               16
 
 #define WKAL_REGMGR_ENT_NUM(a, b, c, d, e) \
-    (((a) < 1 || (a) > (b)) ? (long)(e) : (long)((unsigned long)((a) - 1) * (c) + (d)))
+    (((a) < 1 || (unsigned long)(a) > (unsigned long)(b)) ? (long)(e) : (long)((unsigned long)((a) - 1) * (c) + (d)))
 
 #define WKAL_REGMGR_KEY_NET_DNS_FLAG(slot) \
     WKAL_REGMGR_ENT_NUM((slot), 10U, 65536U, 339494920U, 340150280U)

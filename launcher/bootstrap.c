@@ -18,6 +18,7 @@
 #include "asset.h"
 #include "elfldr.h"
 #include "log.h"
+#include "proc_find.h"
 
 INCASSET(runner_elf, "runner.elf");
 
@@ -57,12 +58,13 @@ int main(void) {
   if(elfldr_raise_privileges(mypid)) {
     LOG_PUTS("Unable to raise privileges");
     ret = -1;
-  } else if(elfldr_find_pid("wkal-runner.elf") > 0) {
+  } else if(wkal_find_pid("wkal-runner.elf") > 0) {
     LOG_PUTS("wkal-runner.elf is already running");
     ret = 0;
   } else {
     signal(SIGCHLD, SIG_IGN);
-    ret = elfldr_spawn(-1, runner_argv, runner_elf, runner_elf_size);
+    pid_t child = elfldr_spawn(-1, runner_argv, runner_elf, runner_elf_size);
+    ret = (child > 0) ? 0 : -1;
   }
 
   // restore my privileges

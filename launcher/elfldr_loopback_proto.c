@@ -374,23 +374,31 @@ int wkal_elfldr_split_args(const char *args, char **argv_out, size_t max_args) {
   }
   size_t len = strlen(buf);
   int escape = 0;
+  int in_token = 0;
   size_t argc = 0;
 
-  for (size_t i = 0; i < len && argc < max_args; i++) {
+  for (size_t i = 0; i < len; i++) {
     if (escape) {
       escape = 0;
       continue;
     }
-    if (buf[i] == '\\') {
-      escape = 1;
-      continue;
-    }
     if (buf[i] == ' ') {
       buf[i] = '\0';
+      in_token = 0;
+      if (argc >= max_args) {
+        break;
+      }
       continue;
     }
-    if (buf[i] && (i == 0 || buf[i - 1] == '\0')) {
+    if (!in_token) {
+      if (argc >= max_args) {
+        break;
+      }
       argv_out[argc++] = buf + i;
+      in_token = 1;
+    }
+    if (buf[i] == '\\') {
+      escape = 1;
     }
   }
 
@@ -439,7 +447,12 @@ int wkal_elfldr_read_file(const char *path,
     errno = EINVAL;
     return -1;
   }
-  if (st.st_size <= 0 || (uint64_t)st.st_size > (uint64_t)max_size) {
+  if (st.st_size <= 0) {
+    close(fd);
+    errno = EINVAL;
+    return -1;
+  }
+  if ((uint64_t)st.st_size > (uint64_t)max_size) {
     close(fd);
     errno = EFBIG;
     return -1;
@@ -472,10 +485,7 @@ int wkal_elfldr_read_file(const char *path,
     off += (size_t)n;
   }
 
-  if (close(fd) != 0) {
-    free(buf);
-    return -1;
-  }
+  (void)close(fd);
 
   *out_buf = buf;
   *out_size = size;
@@ -503,7 +513,10 @@ int wkal_elfldr_validate_elf_buf(const uint8_t *buf, size_t len) {
 
   if (ehdr.e_ident[0] != 0x7f || ehdr.e_ident[1] != 'E' ||
       ehdr.e_ident[2] != 'L'  || ehdr.e_ident[3] != 'F' ||
-      ehdr.e_ident[EI_CLASS] != ELFCLASS64) {
+      ehdr.e_ident[EI_CLASS] != ELFCLASS64 ||
+      ehdr.e_ident[EI_DATA] != ELFDATA2LSB ||
+      ehdr.e_machine != EM_X86_64 ||
+      ehdr.e_phnum == 0) {
     return -1;
   }
 
@@ -552,6 +565,29 @@ int wkal_elfldr_validate_elf_buf(const uint8_t *buf, size_t len) {
   return 0;
 }
 
+int wkal_elfldr_validate_self_buf(const uint8_t *buf, size_t len) {
+  if (!buf || len < sizeof(wkal_self_head_t)) {
+    return -1;
+  }
+
+  wkal_self_head_t head;
+  memcpy(&head, buf, sizeof(head));
+
+  if (head.magic != WKAL_ELFLDR_MAGIC_PS4_SELF &&
+      head.magic != WKAL_ELFLDR_MAGIC_PS5_SELF) {
+    return -1;
+  }
+  if (head.file_size < sizeof(wkal_self_head_t) ||
+      head.file_size > (uint64_t)len) {
+    return -1;
+  }
+  if ((size_t)head.header_size > len ||
+      (size_t)head.meta_size > len - (size_t)head.header_size) {
+    return -1;
+  }
+  return 0;
+}
+
 int wkal_elfldr_read_elf_fd(int fd,
                             size_t max_size,
                             uint8_t **out_buf,
@@ -570,7 +606,10 @@ int wkal_elfldr_read_elf_fd(int fd,
 
   if (ehdr.e_ident[0] != 0x7f || ehdr.e_ident[1] != 'E' ||
       ehdr.e_ident[2] != 'L'  || ehdr.e_ident[3] != 'F' ||
-      ehdr.e_ident[EI_CLASS] != ELFCLASS64) {
+      ehdr.e_ident[EI_CLASS] != ELFCLASS64 ||
+      ehdr.e_ident[EI_DATA] != ELFDATA2LSB ||
+      ehdr.e_machine != EM_X86_64 ||
+      ehdr.e_phnum == 0) {
     errno = ENOEXEC;
     return -1;
   }
@@ -626,13 +665,14 @@ int wkal_elfldr_read_elf_fd(int fd,
   size_t total_end = initial_size;
 
   if (ehdr.e_phnum > 0) {
-    const Elf64_Phdr *phdr = (const Elf64_Phdr *)(buf + ehdr.e_phoff);
     for (uint16_t i = 0; i < ehdr.e_phnum; i++) {
-      if (phdr[i].p_filesz == 0) {
+      Elf64_Phdr ph;
+      memcpy(&ph, buf + ehdr.e_phoff + (size_t)i * sizeof(ph), sizeof(ph));
+      if (ph.p_filesz == 0) {
         continue;
       }
       size_t end = 0;
-      if (checked_range_end(phdr[i].p_offset, phdr[i].p_filesz, max_size, &end) != 0) {
+      if (checked_range_end(ph.p_offset, ph.p_filesz, max_size, &end) != 0) {
         free(buf);
         errno = ENOEXEC;
         return -1;
@@ -644,13 +684,14 @@ int wkal_elfldr_read_elf_fd(int fd,
   }
 
   if (ehdr.e_shnum > 0) {
-    const Elf64_Shdr *shdr = (const Elf64_Shdr *)(buf + ehdr.e_shoff);
     for (uint16_t i = 0; i < ehdr.e_shnum; i++) {
-      if (shdr[i].sh_type == SHT_NOBITS || shdr[i].sh_size == 0) {
+      Elf64_Shdr sh;
+      memcpy(&sh, buf + ehdr.e_shoff + (size_t)i * sizeof(sh), sizeof(sh));
+      if (sh.sh_type == SHT_NOBITS || sh.sh_size == 0) {
         continue;
       }
       size_t end = 0;
-      if (checked_range_end(shdr[i].sh_offset, shdr[i].sh_size, max_size, &end) != 0) {
+      if (checked_range_end(sh.sh_offset, sh.sh_size, max_size, &end) != 0) {
         free(buf);
         errno = ENOEXEC;
         return -1;
@@ -863,7 +904,9 @@ void wkal_elfldr_handle_connection(int fd, const wkal_elfldr_ops_t *ops) {
     }
   } else if (payload_kind == WKAL_ELFLDR_KIND_PS4_SELF ||
              payload_kind == WKAL_ELFLDR_KIND_PS5_SELF) {
-    if (ops->spawn_self) {
+    if (wkal_elfldr_validate_self_buf(buf, len) != 0) {
+      proto_logf(ops, "elfldr-loopback: SELF failed bounds validation (%s)", filename);
+    } else if (ops->spawn_self) {
       pid = ops->spawn_self(stdio_fd, argv, buf, len);
     }
   } else {

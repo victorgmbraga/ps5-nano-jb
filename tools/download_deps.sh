@@ -120,6 +120,22 @@ def extract_zip_member(zip_bytes, archive_member):
     return extracted
 
 
+def write_atomic(path, data, binary=False):
+    tmp = path + ".tmp"
+    mode = "wb" if binary else "w"
+    kwargs = {} if binary else {"encoding": "utf-8"}
+    try:
+        with open(tmp, mode, **kwargs) as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def download_release(repo, tag, dest, pinned_sha, asset_name, archive_member="", asset_sha256=""):
     pinned_sha = pinned_sha.lower()
     asset_sha256 = asset_sha256.lower()
@@ -128,8 +144,7 @@ def download_release(repo, tag, dest, pinned_sha, asset_name, archive_member="",
     # Offline fast path: asset + verified hash (pinned or cached sidecar).
     if os.path.isfile(dest):
         if pinned_sha and sha256_of(dest) == pinned_sha:
-            with open(sidecar, "w", encoding="utf-8") as f:
-                f.write(f"{tag} {pinned_sha}\n")
+            write_atomic(sidecar, f"{tag} {pinned_sha}\n")
             print(f"{os.path.basename(dest)} already present and verified ({tag}).")
             return
         if not pinned_sha and os.path.isfile(sidecar):
@@ -188,8 +203,7 @@ def download_release(repo, tag, dest, pinned_sha, asset_name, archive_member="",
         sys.exit(1)
 
     if not archive_member and os.path.isfile(dest) and sha256_of(dest) == download_digest:
-        with open(sidecar, "w", encoding="utf-8") as f:
-            f.write(f"{tag} {download_digest}\n")
+        write_atomic(sidecar, f"{tag} {download_digest}\n")
         print(f"{os.path.basename(dest)} already present and verified ({tag}).")
         return
 
@@ -197,7 +211,6 @@ def download_release(repo, tag, dest, pinned_sha, asset_name, archive_member="",
     print(f"Fetching release metadata for {repo}@{tag}...")
     print(f"Downloading {url} ...")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    tmp = dest + ".tmp"
     try:
         data = fetch(url)
     except Exception as exc:
@@ -224,12 +237,8 @@ def download_release(repo, tag, dest, pinned_sha, asset_name, archive_member="",
         out_data = data
         actual = actual_download
 
-    with open(tmp, "wb") as f:
-        f.write(out_data)
-
-    os.replace(tmp, dest)
-    with open(sidecar, "w", encoding="utf-8") as f:
-        f.write(f"{tag} {actual}\n")
+    write_atomic(dest, out_data, binary=True)
+    write_atomic(sidecar, f"{tag} {actual}\n")
     print(f"{os.path.basename(dest)} ready ({tag}): {dest}")
 
 

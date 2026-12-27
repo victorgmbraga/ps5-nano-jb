@@ -63,20 +63,24 @@ if blob is None:
     print(f"Error: failed to download SQLite amalgamation ({last_err}).", file=sys.stderr)
     sys.exit(1)
 
-with zipfile.ZipFile(io.BytesIO(blob)) as zf:
-    extracted = {}
-    for member in zf.namelist():
-        base = os.path.basename(member)
-        if base in EXPECTED:
-            data = zf.read(member)
-            actual = hashlib.sha256(data).hexdigest()
-            if actual != EXPECTED[base]:
-                print(
-                    f"Error: {base} sha256 mismatch (got {actual}, expected {EXPECTED[base]}).",
-                    file=sys.stderr,
-                )
-                sys.exit(1)
-            extracted[base] = data
+try:
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        extracted = {}
+        for member in zf.namelist():
+            base = os.path.basename(member)
+            if base in EXPECTED:
+                data = zf.read(member)
+                actual = hashlib.sha256(data).hexdigest()
+                if actual != EXPECTED[base]:
+                    print(
+                        f"Error: {base} sha256 mismatch (got {actual}, expected {EXPECTED[base]}).",
+                        file=sys.stderr,
+                    )
+                    sys.exit(1)
+                extracted[base] = data
+except zipfile.BadZipFile as exc:
+    print(f"Error: downloaded SQLite archive is not a valid zip file ({exc}).", file=sys.stderr)
+    sys.exit(1)
 
 if set(extracted) != set(EXPECTED):
     print("Error: SQLite archive missing sqlite3.c or sqlite3.h.", file=sys.stderr)

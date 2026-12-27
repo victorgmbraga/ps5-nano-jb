@@ -115,16 +115,43 @@ static int hp_find_field_list_object(const char *json, const char *key,
         }
     }
 
-    /* Bound the enclosing JSON object { ... } inside field_list. */
-    const char *obj_start = hit;
-    while (obj_start > json && *obj_start != '{') {
-        obj_start--;
+    /* Bound the enclosing JSON object { ... } inside field_list, ignoring
+     * braces inside quoted strings. */
+    const char *obj_start = NULL;
+    int in_str = 0;
+    for (const char *q = json; q < hit; q++) {
+        if (in_str) {
+            if (*q == '\\' && q + 1 < hit) {
+                q++;
+            } else if (*q == '"') {
+                in_str = 0;
+            }
+        } else if (*q == '"') {
+            in_str = 1;
+        } else if (*q == '{') {
+            obj_start = q;
+        }
     }
-    if (*obj_start != '{') {
+    if (!obj_start) {
         return 0;
     }
-    const char *obj_end = strchr(hit, '}');
-    if (!obj_end) {
+    const char *obj_end = NULL;
+    in_str = 0;
+    for (const char *q = obj_start + 1; *q; q++) {
+        if (in_str) {
+            if (*q == '\\' && q[1]) {
+                q++;
+            } else if (*q == '"') {
+                in_str = 0;
+            }
+        } else if (*q == '"') {
+            in_str = 1;
+        } else if (*q == '}') {
+            obj_end = q;
+            break;
+        }
+    }
+    if (!obj_end || obj_end <= hit) {
         return 0;
     }
     *out_obj_start = obj_start;
@@ -1155,19 +1182,29 @@ static void hp_clear_asi_query_cache(const char *home_priv_dir) {
         if (!safe || nlen == 0 || nlen > 16) {
             continue;
         }
-        char db_path[256];
-        int n = snprintf(db_path, sizeof(db_path),
-                         "%s/%s/nobackup/rnps/NPXS40002/asi_sqlite.db",
-                         home_priv_dir, de->d_name);
-        if (n <= 0 || (size_t)n >= sizeof(db_path)) {
+        char user_dir[256];
+        int nd = snprintf(user_dir, sizeof(user_dir), "%s/%s",
+                          home_priv_dir, de->d_name);
+        if (nd <= 0 || (size_t)nd >= sizeof(user_dir)) {
             continue;
         }
         struct stat st;
-        if (stat(db_path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        if (lstat(user_dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+            continue;
+        }
+        char db_path[256];
+        int n = snprintf(db_path, sizeof(db_path),
+                         "%s/nobackup/rnps/NPXS40002/asi_sqlite.db",
+                         user_dir);
+        if (n <= 0 || (size_t)n >= sizeof(db_path)) {
+            continue;
+        }
+        if (lstat(db_path, &st) != 0 || !S_ISREG(st.st_mode)) {
             continue;
         }
         sqlite3 *asi = NULL;
-        if (sqlite3_open_v2(db_path, &asi, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK) {
+        if (sqlite3_open_v2(db_path, &asi, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK &&
+            sqlite3_db_readonly(asi, "main") == 0) {
             sqlite3_busy_timeout(asi, WKAL_HP_BUSY_TIMEOUT_MS);
             hp_exec(asi, "PRAGMA temp_store=MEMORY;");
             if (hp_table_exists(asi, "table_key_value") &&

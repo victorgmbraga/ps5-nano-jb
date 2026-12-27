@@ -111,8 +111,9 @@
         if (response.ok === false) return '';
         return response.text();
       })
+      .catch(function () { return ''; })
       .then(function (marker) {
-        if (marker.trim() !== version) {
+        if (String(marker || '').trim() !== version) {
           selfHeal();
           return null;
         }
@@ -152,11 +153,19 @@
     return;
   }
 
+  if (cache.DOWNLOADING !== undefined && cache.status === cache.DOWNLOADING) {
+    downloading = true;
+  }
+
+  cache.addEventListener('checking', resetStallTimer);
   cache.addEventListener('downloading', function () {
     downloading = true;
     resetStallTimer();
   });
-  cache.addEventListener('progress', resetStallTimer);
+  cache.addEventListener('progress', function () {
+    downloading = true;
+    resetStallTimer();
+  });
   cache.addEventListener('cached', install);
   cache.addEventListener('noupdate', install);
   cache.addEventListener('updateready', onUpdateReady);

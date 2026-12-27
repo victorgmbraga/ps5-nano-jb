@@ -106,10 +106,14 @@ int wkal_close_browser(void) {
 
     (void)p_init();
 
-    (void)sceUserServiceGetForegroundUser((int *)&param.userId);
-    if (param.userId == 0 || param.userId == (uint32_t)-1) {
-        (void)sceUserServiceGetInitialUser((int *)&param.userId);
+    int uid = 0;
+    if (sceUserServiceGetForegroundUser(&uid) != 0 || uid == 0 || uid == -1) {
+        uid = 0;
+        if (sceUserServiceGetInitialUser(&uid) != 0 || uid == 0 || uid == -1) {
+            uid = 0;
+        }
     }
+    param.userId = (uint32_t)uid;
 
     return p_launch(WKAL_HOME_URI, &param) == 0 ? 0 : -1;
 }

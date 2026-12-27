@@ -83,10 +83,20 @@ static void test_pure_helpers(void) {
     assert(wkal_hp_patch_field_list_str(cjson, "display_location", "138") == NULL);
     assert(wkal_hp_patch_field_list_str(cjson, "missing_key", "ok") == NULL);
 
+    /* String patching handles braces inside quoted values and updates size */
+    const char *braced =
+        "{\"field_list\":["
+        "{\"data\":\"psmediahub:main?x={a}b\",\"key\":\"hubapp_uri\",\"size\":21,\"type\":2}"
+        "]}";
+    char *p5 = wkal_hp_patch_field_list_str(braced, "hubapp_uri", "pshome:gamehub?titleId=WKKS00001");
+    assert(p5 != NULL);
+    assert(strstr(p5, "{\"data\":\"pshome:gamehub?titleId=WKKS00001\",\"key\":\"hubapp_uri\",\"size\":32,\"type\":2}") != NULL);
+
     free(p1);
     free(p2);
     free(p3);
     free(p4);
+    free(p5);
 }
 
 int main(int argc, char **argv) {

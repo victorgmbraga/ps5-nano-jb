@@ -167,13 +167,24 @@ static int serve_loopback(uint16_t port) {
   }
 
   wkal_elfldr_init_loopback_addr(&srvaddr, port);
-  if (bind(srvfd, (struct sockaddr *)&srvaddr, sizeof(srvaddr)) != 0) {
+  int bound = 0;
+  for (int attempt = 0; attempt < 8 && !g_stop; attempt++) {
+    if (bind(srvfd, (struct sockaddr *)&srvaddr, sizeof(srvaddr)) == 0) {
+      bound = 1;
+      break;
+    }
+    if (errno != EADDRINUSE) {
+      break;
+    }
+    usleep(250000);
+  }
+  if (!bound) {
     LOG_PERROR("bind(127.0.0.1:9021)");
     close(srvfd);
     return -1;
   }
 
-  if (listen(srvfd, 5) != 0) {
+  if (listen(srvfd, 16) != 0) {
     LOG_PERROR("listen");
     close(srvfd);
     return -1;
@@ -185,7 +196,8 @@ static int serve_loopback(uint16_t port) {
     socklen = sizeof(cliaddr);
     int connfd = accept(srvfd, (struct sockaddr *)&cliaddr, &socklen);
     if (connfd < 0) {
-      if (errno == EINTR) {
+      if (errno == EINTR || errno == ECONNABORTED || errno == ECONNRESET ||
+          errno == EAGAIN || errno == EWOULDBLOCK) {
         continue;
       }
       LOG_PERROR("accept");
@@ -230,8 +242,9 @@ int main(void) {
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = on_sigterm;
   sigemptyset(&sa.sa_mask);
-  sa.sa_flags = 0; /* Do not set SA_RESTART so SIGTERM wakes accept(). */
+  sa.sa_flags = 0; /* Do not set SA_RESTART so SIGTERM/SIGINT wakes accept(). */
   (void)sigaction(SIGTERM, &sa, NULL);
+  (void)sigaction(SIGINT, &sa, NULL);
 
   while (!g_stop) {
     (void)serve_loopback(WKAL_ELFLDR_PORT);
