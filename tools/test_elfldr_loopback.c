@@ -682,7 +682,8 @@ static void test_real_elf_if_provided(const char *elf_file) {
     send_all(sv[1], disk_buf, disk_size);
     /* Keep socket open briefly to verify read_elf_fd doesn't wait for EOF. */
     uint8_t ack = 0;
-    (void)read(sv[1], &ack, 1);
+    ssize_t r = read(sv[1], &ack, 1);
+    (void)r;
     close(sv[1]);
     _exit(0);
   }
@@ -696,7 +697,8 @@ static void test_real_elf_if_provided(const char *elf_file) {
   assert(wkal_elfldr_validate_elf_buf(net_buf, net_size) == 0);
 
   uint8_t done = 1;
-  (void)write(sv[0], &done, 1);
+  ssize_t w = write(sv[0], &done, 1);
+  assert(w == 1);
   close(sv[0]);
   (void)waitpid(child, NULL, 0);
   free(net_buf);
