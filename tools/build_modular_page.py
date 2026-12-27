@@ -135,6 +135,9 @@ def main():
     html = html.replace("[[KEXP_FILENAME]]", kexp_name)
     html = html.replace("[[ELFLDR_FILENAME]]", elfldr_name)
 
+    if "[[" in html and "]]" in html:
+        raise SystemExit("Error: unresolved template placeholder remained in index.html")
+
     with open(os.path.join(output_dir, "index.html"), "w", encoding="utf-8") as f:
         f.write(html)
 

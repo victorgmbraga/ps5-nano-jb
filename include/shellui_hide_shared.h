@@ -179,6 +179,15 @@ static inline int wkal_sh_rewrite_where_u16(const uint16_t *orig, int orig_len,
   if (!col_expr || !title_id || !out || out_cap < 64) {
     return -1;
   }
+  for (int i = 0; i < 9; i++) {
+    unsigned char c = (unsigned char)title_id[i];
+    if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) {
+      return -1;
+    }
+  }
+  if (title_id[9] != '\0') {
+    return -1;
+  }
   if (orig_len < 0 || orig_len > 1800) {
     return -1;
   }
@@ -229,12 +238,19 @@ static inline int wkal_sh_rewrite_where_u16(const uint16_t *orig, int orig_len,
     return -1;
   }
 
-  /* Reject semicolons or post-WHERE clauses that cannot safely be wrapped
-   * inside AND (...). */
+  /* Reject semicolons, SQL comments, or post-WHERE clauses that cannot safely
+   * be wrapped inside AND (...). */
   int cond_len = end - cond_start;
   for (int i = 0; i < cond_len; i++) {
-    if (orig[cond_start + i] == ';') {
+    uint16_t c = orig[cond_start + i];
+    if (c == ';') {
       return -1;
+    }
+    if (i + 1 < cond_len) {
+      uint16_t next = orig[cond_start + i + 1];
+      if ((c == '-' && next == '-') || (c == '/' && next == '*')) {
+        return -1;
+      }
     }
   }
   if (wkal_sh_u16_contains_word_ci(orig + cond_start, cond_len, "ORDER") ||

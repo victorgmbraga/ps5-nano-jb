@@ -343,6 +343,23 @@ static void test_optional_failure_and_corrupt_inflate(void) {
   };
   assert(wkal_runner_execute(bad_req, 1, &mock_ops) == 0);
   assert(g_state.spawn_count == 0);
+
+  /* Uncompressed asset with stored_size < orig_size must be rejected without OOB read. */
+  reset_state();
+  const wkal_payload_asset_t trunc_raw[1] = {
+      {
+          .name = NULL,
+          .process_name = "trunc.elf",
+          .data = fixture_dns_raw,
+          .stored_size = 8,
+          .orig_size = sizeof(fixture_dns_raw),
+          .compressed = 0,
+          .deduplicate = 1,
+          .required = 1,
+      },
+  };
+  assert(wkal_runner_execute(trunc_raw, 1, &mock_ops) == 0);
+  assert(g_state.spawn_count == 0);
 }
 
 static void test_execute_ex_reports_failed_name_and_verify_without_retry(void) {

@@ -16,6 +16,7 @@ the adjacent uint32 length field.
 import argparse
 import struct
 import sys
+import zlib
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 PNG_COLOR_TYPES_ALLOWED = {2, 6}  # RGB, RGBA
@@ -53,10 +54,14 @@ def parse_png_at(buf, start):
     seen_iend = False
     while pos + 12 <= n:
         chunk_len, chunk_type = struct.unpack_from(">I4s", buf, pos)
-        if not _is_valid_chunk_type(chunk_type):
+        if chunk_len > 0x7FFFFFFF or not _is_valid_chunk_type(chunk_type):
             return None
         next_pos = pos + 12 + chunk_len
         if next_pos > n:
+            return None
+        expected_crc = struct.unpack_from(">I", buf, pos + 8 + chunk_len)[0]
+        actual_crc = zlib.crc32(buf[pos + 4 : pos + 8 + chunk_len]) & 0xFFFFFFFF
+        if actual_crc != expected_crc:
             return None
         pos = next_pos
         if chunk_type == b"IEND":

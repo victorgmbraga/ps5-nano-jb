@@ -180,9 +180,10 @@ int main(void) {
     /* Launch the browser at a versioned URL so the old AppCache master entry
      * for "/" is never served from the previous install. */
     char browser_url[256];
-    snprintf(browser_url, sizeof(browser_url),
-             "http://127.0.0.1:%d/?v=%s", WKALI_PORT, WKAL_FULL_VERSION);
-    if (ps5_launch_browser(browser_url) != 0) {
+    int url_len = snprintf(browser_url, sizeof(browser_url),
+                           "http://127.0.0.1:%d/?v=%s", WKALI_PORT, WKAL_FULL_VERSION);
+    if (url_len <= 0 || (size_t)url_len >= sizeof(browser_url) ||
+        ps5_launch_browser(browser_url) != 0) {
         installer_log("[WKALI] Browser launch failed; aborting install.\n");
         atomic_store(&http_keep_running, 0);
     }
@@ -223,13 +224,14 @@ int main(void) {
                                   WKALI_PORT, webkit_clear_attempts);
                     simulate_on_clear_success();
                     char retry_url[256];
-                    snprintf(retry_url, sizeof(retry_url),
-                             "http://127.0.0.1:%d/?v=%s&retry=1",
-                             WKALI_PORT, WKAL_FULL_VERSION);
+                    int rlen = snprintf(retry_url, sizeof(retry_url),
+                                        "http://127.0.0.1:%d/?v=%s&retry=1",
+                                        WKALI_PORT, WKAL_FULL_VERSION);
                     attempt_start_ms = wkal_monotonic_ms();
                     browser_seen = 0;
                     browser_gone_since_ms = 0;
-                    if (ps5_launch_browser(retry_url) != 0) {
+                    if (rlen <= 0 || (size_t)rlen >= sizeof(retry_url) ||
+                        ps5_launch_browser(retry_url) != 0) {
                         installer_log("[WKALI] Browser retry launch failed; stopping installer.\n");
                         atomic_store(&http_keep_running, 0);
                     }

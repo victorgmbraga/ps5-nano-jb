@@ -89,17 +89,18 @@ pid_t wkal_find_pid(const char *name) {
     size_t off = 0;
 
     while (off + sizeof(struct kinfo_proc) <= buf_size) {
-        const struct kinfo_proc *ki = (const struct kinfo_proc *)(buf + off);
-        if (ki->ki_structsize < (int)sizeof(struct kinfo_proc) ||
-            off + (size_t)ki->ki_structsize > buf_size) {
+        struct kinfo_proc ki;
+        memcpy(&ki, buf + off, sizeof(ki));
+        if (ki.ki_structsize < (int)sizeof(struct kinfo_proc) ||
+            off + (size_t)ki.ki_structsize > buf_size) {
             break;
         }
-        if (ki->ki_pid != mypid &&
-            (strncmp(ki->ki_tdname, name, sizeof(ki->ki_tdname)) == 0 ||
-             strncmp(ki->ki_comm, name, sizeof(ki->ki_comm)) == 0)) {
-            found = ki->ki_pid;
+        if (ki.ki_pid > 0 && ki.ki_pid != mypid &&
+            (strncmp(ki.ki_tdname, name, sizeof(ki.ki_tdname)) == 0 ||
+             strncmp(ki.ki_comm, name, sizeof(ki.ki_comm)) == 0)) {
+            found = ki.ki_pid;
         }
-        off += (size_t)ki->ki_structsize;
+        off += (size_t)ki.ki_structsize;
     }
 
     free(buf);

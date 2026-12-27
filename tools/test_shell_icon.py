@@ -79,6 +79,11 @@ def test_patcher():
     expect_patch_error(lambda: patch_elf_icon_bytes(elf, bad_dim), "non-512 replacement PNG")
     expect_patch_error(lambda: patch_elf_icon_bytes(elf, bad_ct), "indexed replacement PNG")
 
+    # Reject replacement PNG with corrupted chunk CRC32.
+    corrupt_crc = bytearray(new_png)
+    corrupt_crc[29] ^= 0xFF
+    expect_patch_error(lambda: patch_elf_icon_bytes(elf, bytes(corrupt_crc)), "corrupt PNG chunk CRC32")
+
     # Reject ELF with 0 or 2 embedded 512x512 PNGs, or missing length field.
     expect_patch_error(lambda: patch_elf_icon_bytes(b"\x7fELF" + b"\x00" * 128, new_png), "no PNG in ELF")
     dup_elf = elf + orig_png + b"\x00\x00" + struct.pack("<I", len(orig_png))

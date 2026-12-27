@@ -358,27 +358,9 @@ static int sh_read_compressed_uint(const uint8_t *buf, size_t len,
   return -1;
 }
 
-static int sh_parse_cli_streams(const uint8_t *ro_buf, size_t ro_len,
-                                struct sh_cli_streams *out) {
+static int sh_parse_cli_streams_at(const uint8_t *md, size_t md_len,
+                                   struct sh_cli_streams *out) {
   memset(out, 0, sizeof(*out));
-  if (!ro_buf || ro_len < 64) {
-    return -1;
-  }
-
-  size_t bsjb = (size_t)-1;
-  for (size_t i = 0; i + 20 <= ro_len; i++) {
-    if (ro_buf[i] == 'B' && ro_buf[i + 1] == 'S' &&
-        ro_buf[i + 2] == 'J' && ro_buf[i + 3] == 'B') {
-      bsjb = i;
-      break;
-    }
-  }
-  if (bsjb == (size_t)-1) {
-    return -1;
-  }
-
-  const uint8_t *md = ro_buf + bsjb;
-  size_t md_len = ro_len - bsjb;
   if (md_len < 24) {
     return -1;
   }
@@ -411,7 +393,11 @@ static int sh_parse_cli_streams(const uint8_t *ro_buf, size_t ro_len,
     if (nlen > 32) {
       return -1;
     }
-    pos += 8u + ((nlen + 1u + 3u) & ~(size_t)3u);
+    size_t entry_sz = 8u + ((nlen + 1u + 3u) & ~(size_t)3u);
+    if (entry_sz > md_len - pos) {
+      return -1;
+    }
+    pos += entry_sz;
     if ((size_t)soff > md_len || (size_t)ssz > md_len - (size_t)soff) {
       return -1;
     }
@@ -430,6 +416,25 @@ static int sh_parse_cli_streams(const uint8_t *ro_buf, size_t ro_len,
     }
   }
   return (out->tilde && out->strings && out->tilde_sz >= 24) ? 0 : -1;
+}
+
+static int sh_parse_cli_streams(const uint8_t *ro_buf, size_t ro_len,
+                                struct sh_cli_streams *out) {
+  memset(out, 0, sizeof(*out));
+  if (!ro_buf || ro_len < 64) {
+    return -1;
+  }
+
+  for (size_t i = 0; i + 24 <= ro_len; i++) {
+    if (ro_buf[i] == 'B' && ro_buf[i + 1] == 'S' &&
+        ro_buf[i + 2] == 'J' && ro_buf[i + 3] == 'B') {
+      if (sh_parse_cli_streams_at(ro_buf + i, ro_len - i, out) == 0) {
+        return 0;
+      }
+    }
+  }
+  memset(out, 0, sizeof(*out));
+  return -1;
 }
 
 /* Verify ECMA-335 II.23.2.1 MethodDefSig against expected static/arity. */
@@ -1231,12 +1236,19 @@ static int sh_find_module_ranges(pid_t pid, uintptr_t base,
     }
     uintptr_t s = (uintptr_t)v->kve_start;
     uintptr_t e = (uintptr_t)v->kve_end;
+    if (e <= s) {
+      off += (size_t)v->kve_structsize;
+      continue;
+    }
     if (!started && s <= base && base < e) {
       started = 1;
       mod_end = e;
     } else if (started) {
-      if (s <= mod_end + 0x20000 && e - base <= 0x4000000) {
-        mod_end = e;
+      if (e >= base && (e - base) <= 0x4000000u &&
+          (s <= mod_end || (s - mod_end) <= 0x20000u)) {
+        if (e > mod_end) {
+          mod_end = e;
+        }
       } else {
         break;
       }
@@ -1715,15 +1727,21 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
     return WKAL_SH_SKIPPED;
   }
 
-  /* If already installed, ensure active=1 and return cleanly. */
+  /* If already installed, ensure title_id matches and active=1, then return. */
   uintptr_t existing = sh_detect_existing_mapping(pid, fn_app);
   if (existing) {
     uint32_t cur_active = 0;
+    char cur_tid[16];
+    memset(cur_tid, 0, sizeof(cur_tid));
     uintptr_t act_addr =
         existing + WKAL_SH_SHARED_OFF + offsetof(struct wkal_sh_shared, active);
+    uintptr_t tid_addr =
+        existing + WKAL_SH_SHARED_OFF + offsetof(struct wkal_sh_shared, title_id);
     (void)kernel_proc_copyout(pid, (intptr_t)act_addr, &cur_active,
                               sizeof(cur_active));
-    if (cur_active == 1u) {
+    (void)kernel_proc_copyout(pid, (intptr_t)tid_addr, cur_tid, 10u);
+    cur_tid[9] = '\0';
+    if (cur_active == 1u && strcmp(cur_tid, title_id) == 0) {
       klog_printf("shellui-hide: already active for %s\n", title_id);
       return WKAL_SH_ALREADY_ACTIVE;
     }
@@ -1734,7 +1752,8 @@ enum wkal_shellui_hide_status wkal_shellui_hide_apply(const char *title_id) {
     }
     uint32_t one = 1u;
     enum wkal_shellui_hide_status res = WKAL_SH_ERROR;
-    if (kernel_proc_copyin(pid, &one, (intptr_t)act_addr, sizeof(one)) == 0) {
+    if (kernel_proc_copyin(pid, title_id, (intptr_t)tid_addr, 10u) == 0 &&
+        kernel_proc_copyin(pid, &one, (intptr_t)act_addr, sizeof(one)) == 0) {
       struct reg orig_reg;
       if (sh_attach_at_evf_wait(pid, &evf, 5000, &orig_reg) == 0 &&
           sh_trigger_reload_attached(pid, existing, hdr, &orig_reg) == 0) {

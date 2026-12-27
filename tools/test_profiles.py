@@ -745,6 +745,26 @@ def main():
         )
         require(custom_ver["full"] == "2-cache-test", f"unexpected custom version: {custom_ver}")
 
+        # Unsafe CUSTOM_VERSION / BUILD_VERSION tokens must be rejected.
+        for bad_ver in ("../evil", "a/b", "foo'bar", "bad space"):
+            failed_ver = False
+            try:
+                gen_version.get_version_info(
+                    build_type="stable", env={"CUSTOM_VERSION": bad_ver}, all_tags=["v1"], head_tags=[], git_hash="abc1234", dirty=False
+                )
+            except ValueError:
+                failed_ver = True
+            require(failed_ver, f"expected ValueError for unsafe CUSTOM_VERSION={bad_ver!r}")
+
+        # process_name > 19 chars (FreeBSD/PS5 MAXCOMLEN) must be rejected.
+        expect_profile_error(
+            lambda: profile_config.load_profile(
+                write_variant("bad_proc_len.json", lambda d: d["payload"].update(process_name="a" * 20)),
+                env={},
+            ),
+            "process_name exceeding 19-char kernel limit",
+        )
+
     print("Profile checks passed: validation, PNG icons, update checker, upstream isolation, custom shortcut staging and collision guards.")
 
 

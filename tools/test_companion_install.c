@@ -130,13 +130,20 @@ static void test_should_install_policy(const char *tmpdir) {
                apps_root, "WKMG00001", "nano-store",
                "victorgmbraga/ps5-nano-store", "v2") == 0);
 
-    /* 0-byte param.json must fail verification even if nano_meta.txt matches. */
+    /* 0-byte param.json must trigger repair (should_install == 1) and fail verification. */
     write_file(meta,
                "profile=nano-store\nversion=2\ntitle_id=WKMG00001\n"
                "app_name=Nano Store\nrepo=victorgmbraga/ps5-nano-store\n");
     write_file(param, "");
+    assert(wkal_companion_should_install(
+               apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v2") == 1);
     assert(wkal_companion_verify_installed(
                apps_root, "WKMG00001", "nano-store",
+               "victorgmbraga/ps5-nano-store", "v2") == 0);
+    /* Traversal/non-alphanumeric 9-char title IDs must be rejected. */
+    assert(wkal_companion_should_install(
+               apps_root, "../etc/..", "nano-store",
                "victorgmbraga/ps5-nano-store", "v2") == 0);
 }
 

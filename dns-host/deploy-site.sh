@@ -45,22 +45,26 @@ fi
 
 # Reject symlinks, hardlinks, devices, FIFOs, absolute paths, and traversal
 # BEFORE extraction so malicious tar members cannot write outside STAGE.
+TAR_VERBOSE="$(tar -tvzf "$ARCHIVE")"
 while IFS= read -r line; do
+    [ -n "$line" ] || continue
     ftype="${line:0:1}"
     if [ "$ftype" != "-" ] && [ "$ftype" != "d" ]; then
         echo "Error: non-regular archive entry rejected: $line" >&2
         exit 1
     fi
-done < <(tar -tvzf "$ARCHIVE")
+done <<< "$TAR_VERBOSE"
 
+TAR_NAMES="$(tar -tzf "$ARCHIVE")"
 while IFS= read -r member; do
+    [ -n "$member" ] || continue
     case "$member" in
         /*|..|../*|*/..|*/../*)
             echo "Error: unsafe archive path rejected: $member" >&2
             exit 1
             ;;
     esac
-done < <(tar -tzf "$ARCHIVE")
+done <<< "$TAR_NAMES"
 
 tar --no-same-owner --no-same-permissions -xzf "$ARCHIVE" -C "$STAGE"
 

@@ -2,7 +2,7 @@
 
 This repository (`ps5-nano-jb`) is licensed under the **GNU General Public License v3.0** (`GPL-3.0`); see [LICENSE](LICENSE).
 
-Build profiles under `profiles/*.json` download pinned, unmodified upstream ELF payloads at build time and bundle them as standalone executables inside the generated installer ELFs (each spawned in its own separate process via `elfldr_spawn()`). Below are the licenses, copyright notices, and corresponding source locations for all third-party components used by this project.
+Build profiles under `profiles/*.json` download pinned upstream ELF payloads (verified by SHA-256) at build time and bundle them as standalone executables inside the generated installer ELFs (each spawned in its own separate process via `elfldr_spawn()`; ShadowMount+'s embedded 512×512 PNG icon is replaced in memory at staging time via `tools/patch_elf_icon.py`). Below are the licenses, copyright notices, and corresponding source locations for all third-party components used by this project.
 
 ## Submodules, Libraries & Runtime Components
 
@@ -16,7 +16,7 @@ Build profiles under `profiles/*.json` download pinned, unmodified upstream ELF 
 | **ps5-payload-sdk** | [ps5-payload-dev/sdk](https://github.com/ps5-payload-dev/sdk) | `GPL-3.0` | Toolchain, CRT & libraries (including GNU `libmicrohttpd`, `LGPL-2.1-or-later`) |
 | **Relapse-RDR2-Fix** (reference) | [skimasklover/Relapse-RDR2-Fix](https://github.com/skimasklover/Relapse-RDR2-Fix) | `GPL-3.0-or-later` | Independent diagnosis of the `SceShellCore` `SERVICE_ID_ADDCONT_ADD_*` whitespace exception referenced by `launcher/shellcore_guard.c` |
 | **ps5-syslang** (reference) | [owendswang/ps5-syslang](https://github.com/owendswang/ps5-syslang) | `GPL-3.0-or-later` | Preserved-context `xsave64`/`xrstor64` thread bootstrap pattern referenced by `launcher/shellui_hide_boot.S` |
-| **SQLite** (amalgamation `3.46.1`, downloaded on demand) | [sqlite.org](https://www.sqlite.org/) | `Public Domain` | Embedded SQLite engine linked into installers whose profile enables `display_location` or `sort_priority` (`src/home_placement.c`) |
+| **SQLite** (amalgamation `3.46.1`, downloaded on demand) | [sqlite.org](https://www.sqlite.org/) | `Public Domain` | Embedded SQLite engine linked into `installer.elf` for Games-tab placement (`src/home_placement.c`) and surgical per-origin AppCache cleanup (`src/webkit_cleaner.c`) |
 
 ## Embedded Profile Payloads & Companion Installer (Downloaded at Build Time)
 

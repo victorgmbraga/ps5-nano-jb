@@ -91,7 +91,7 @@ static pid_t ps5_find_pid(const char *process_name) {
 }
 
 static int ps5_is_alive(pid_t pid, const char *process_name) {
-  if (kill(pid, 0) == 0 || errno != ESRCH) {
+  if (pid > 0 && (kill(pid, 0) == 0 || errno != ESRCH)) {
     return 1;
   }
   return ps5_find_pid(process_name) > 0;
@@ -142,6 +142,9 @@ static void wait_for_browser_settle(void) {
 
 int main(void) {
   pid_t mypid = getpid();
+
+  signal(SIGPIPE, SIG_IGN);
+  signal(SIGHUP, SIG_IGN);
 
   if (elfldr_raise_privileges(mypid)) {
     LOG_PUTS("runner: unable to raise privileges");

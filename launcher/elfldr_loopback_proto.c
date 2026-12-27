@@ -503,6 +503,17 @@ static int checked_range_end(uint64_t offset,
   return 0;
 }
 
+static void set_socket_timeouts(int fd, int sec) {
+  if (fd < 0) {
+    return;
+  }
+  struct timeval tv;
+  tv.tv_sec = sec;
+  tv.tv_usec = 0;
+  (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+}
+
 int wkal_elfldr_validate_elf_buf(const uint8_t *buf, size_t len) {
   if (!buf || len < sizeof(Elf64_Ehdr)) {
     return -1;
@@ -515,30 +526,68 @@ int wkal_elfldr_validate_elf_buf(const uint8_t *buf, size_t len) {
       ehdr.e_ident[2] != 'L'  || ehdr.e_ident[3] != 'F' ||
       ehdr.e_ident[EI_CLASS] != ELFCLASS64 ||
       ehdr.e_ident[EI_DATA] != ELFDATA2LSB ||
+      (ehdr.e_type != ET_DYN && ehdr.e_type != ET_EXEC) ||
       ehdr.e_machine != EM_X86_64 ||
       ehdr.e_phnum == 0) {
     return -1;
   }
 
-  if (ehdr.e_phnum > 0) {
-    size_t ph_end = 0;
-    uint64_t ph_bytes = (uint64_t)ehdr.e_phnum * (uint64_t)sizeof(Elf64_Phdr);
-    if (ehdr.e_phentsize != sizeof(Elf64_Phdr) ||
-        ehdr.e_phoff < sizeof(Elf64_Ehdr) ||
-        checked_range_end(ehdr.e_phoff, ph_bytes, len, &ph_end) != 0) {
-      return -1;
-    }
-    for (uint16_t i = 0; i < ehdr.e_phnum; i++) {
-      Elf64_Phdr ph;
-      memcpy(&ph, buf + ehdr.e_phoff + (size_t)i * sizeof(ph), sizeof(ph));
-      if (ph.p_filesz == 0) {
-        continue;
-      }
+  size_t ph_end = 0;
+  uint64_t ph_bytes = (uint64_t)ehdr.e_phnum * (uint64_t)sizeof(Elf64_Phdr);
+  if (ehdr.e_phentsize != sizeof(Elf64_Phdr) ||
+      ehdr.e_phoff < sizeof(Elf64_Ehdr) ||
+      checked_range_end(ehdr.e_phoff, ph_bytes, len, &ph_end) != 0) {
+    return -1;
+  }
+
+  uint64_t min_vaddr = UINT64_MAX;
+  uint64_t max_vaddr = 0;
+  int has_load = 0;
+  for (uint16_t i = 0; i < ehdr.e_phnum; i++) {
+    Elf64_Phdr ph;
+    memcpy(&ph, buf + ehdr.e_phoff + (size_t)i * sizeof(ph), sizeof(ph));
+    if (ph.p_filesz > 0) {
       size_t end = 0;
       if (checked_range_end(ph.p_offset, ph.p_filesz, len, &end) != 0) {
         return -1;
       }
     }
+    if (ph.p_vaddr < min_vaddr) {
+      min_vaddr = ph.p_vaddr;
+    }
+    if (ph.p_memsz > UINT64_MAX - ph.p_vaddr) {
+      return -1;
+    }
+    uint64_t vend = ph.p_vaddr + ph.p_memsz;
+    if (vend > max_vaddr) {
+      max_vaddr = vend;
+    }
+    if (ph.p_type == PT_LOAD) {
+      if (ph.p_filesz > ph.p_memsz) {
+        return -1;
+      }
+      if (ph.p_memsz > 0) {
+        has_load = 1;
+      }
+    }
+  }
+
+  if (!has_load || min_vaddr == UINT64_MAX || max_vaddr <= min_vaddr) {
+    return -1;
+  }
+  uint64_t aligned_min = min_vaddr & ~(uint64_t)0x3fffu;
+  if (max_vaddr > UINT64_MAX - 0x3fffu) {
+    return -1;
+  }
+  uint64_t aligned_max = (max_vaddr + 0x3fffu) & ~(uint64_t)0x3fffu;
+  uint64_t virt_span = aligned_max - aligned_min;
+  if (virt_span == 0 || virt_span > (uint64_t)WKAL_ELFLDR_MAX_VIRTUAL_SIZE) {
+    return -1;
+  }
+  /* elfldr_load() copies PT_LOAD at base_mirror + p_vaddr, so ET_DYN segments
+   * and R_X86_64_RELATIVE offsets must stay within [0, virt_span). */
+  if (ehdr.e_type == ET_DYN && max_vaddr > virt_span) {
+    return -1;
   }
 
   if (ehdr.e_shnum > 0) {
@@ -558,6 +607,23 @@ int wkal_elfldr_validate_elf_buf(const uint8_t *buf, size_t len) {
       size_t end = 0;
       if (checked_range_end(sh.sh_offset, sh.sh_size, len, &end) != 0) {
         return -1;
+      }
+      if (sh.sh_type == SHT_RELA) {
+        size_t nrela = (size_t)(sh.sh_size / sizeof(Elf64_Rela));
+        for (size_t j = 0; j < nrela; j++) {
+          Elf64_Rela rela;
+          memcpy(&rela, buf + sh.sh_offset + j * sizeof(rela), sizeof(rela));
+          if ((rela.r_info & 0xffffffffull) == R_X86_64_RELATIVE) {
+            if (ehdr.e_type == ET_DYN) {
+              if (rela.r_offset > virt_span - sizeof(intptr_t)) {
+                return -1;
+              }
+            } else if (rela.r_offset < aligned_min ||
+                       rela.r_offset > aligned_max - sizeof(intptr_t)) {
+              return -1;
+            }
+          }
+        }
       }
     }
   }
@@ -608,6 +674,7 @@ int wkal_elfldr_read_elf_fd(int fd,
       ehdr.e_ident[2] != 'L'  || ehdr.e_ident[3] != 'F' ||
       ehdr.e_ident[EI_CLASS] != ELFCLASS64 ||
       ehdr.e_ident[EI_DATA] != ELFDATA2LSB ||
+      (ehdr.e_type != ET_DYN && ehdr.e_type != ET_EXEC) ||
       ehdr.e_machine != EM_X86_64 ||
       ehdr.e_phnum == 0) {
     errno = ENOEXEC;
@@ -745,6 +812,11 @@ int wkal_elfldr_read_self_fd(int fd,
     errno = EFBIG;
     return -1;
   }
+  if ((uint64_t)head.header_size > head.file_size ||
+      (uint64_t)head.meta_size > head.file_size - (uint64_t)head.header_size) {
+    errno = ENOEXEC;
+    return -1;
+  }
 
   size_t size = (size_t)head.file_size;
   uint8_t *buf = (uint8_t *)malloc(size);
@@ -768,6 +840,7 @@ static int read_uri_line(int fd, char *out, size_t cap) {
   }
 
   size_t i = 0;
+  int saw_cr = 0;
   while (i + 1 < cap) {
     char c = 0;
     ssize_t n = read(fd, &c, 1);
@@ -781,10 +854,16 @@ static int read_uri_line(int fd, char *out, size_t cap) {
       out[i] = '\0';
       return 0;
     }
+    if (saw_cr) {
+      /* Reject stray CR not immediately followed by LF/EOF. */
+      return -1;
+    }
     if (c == '\r') {
+      saw_cr = 1;
       continue;
     }
-    if (c == '\0') {
+    unsigned char uc = (unsigned char)c;
+    if (uc < 0x20u || uc == 0x7fu) {
       return -1;
     }
     out[i++] = c;
@@ -882,17 +961,7 @@ void wkal_elfldr_handle_connection(int fd, const wkal_elfldr_ops_t *ops) {
 
   int stdio_fd = pipe_enabled ? fd : -1;
   pid_t pid = -1;
-
-  /* Clear the request-phase I/O timeouts before duplicating the socket into
-   * the spawned child's stdin/stdout/stderr so long-running payloads do not
-   * inherit spurious 15 s EAGAIN errors. */
-  if (stdio_fd >= 0) {
-    struct timeval no_timeout;
-    no_timeout.tv_sec = 0;
-    no_timeout.tv_usec = 0;
-    (void)setsockopt(stdio_fd, SOL_SOCKET, SO_RCVTIMEO, &no_timeout, sizeof(no_timeout));
-    (void)setsockopt(stdio_fd, SOL_SOCKET, SO_SNDTIMEO, &no_timeout, sizeof(no_timeout));
-  }
+  int cleared_timeouts = 0;
 
   if (payload_kind == WKAL_ELFLDR_KIND_ELF) {
     if (wkal_elfldr_validate_elf_buf(buf, len) != 0) {
@@ -900,6 +969,12 @@ void wkal_elfldr_handle_connection(int fd, const wkal_elfldr_ops_t *ops) {
     } else if (ops->sanity_check && ops->sanity_check(buf, len) != 0) {
       proto_logf(ops, "elfldr-loopback: ELF failed sanity check (%s)", filename);
     } else if (ops->spawn_elf) {
+      /* Clear request-phase timeouts only after validation succeeds and right
+       * before duplicating the socket into the child's stdio. */
+      if (stdio_fd >= 0) {
+        set_socket_timeouts(stdio_fd, 0);
+        cleared_timeouts = 1;
+      }
       pid = ops->spawn_elf(stdio_fd, argv, buf, len);
     }
   } else if (payload_kind == WKAL_ELFLDR_KIND_PS4_SELF ||
@@ -907,6 +982,10 @@ void wkal_elfldr_handle_connection(int fd, const wkal_elfldr_ops_t *ops) {
     if (wkal_elfldr_validate_self_buf(buf, len) != 0) {
       proto_logf(ops, "elfldr-loopback: SELF failed bounds validation (%s)", filename);
     } else if (ops->spawn_self) {
+      if (stdio_fd >= 0) {
+        set_socket_timeouts(stdio_fd, 0);
+        cleared_timeouts = 1;
+      }
       pid = ops->spawn_self(stdio_fd, argv, buf, len);
     }
   } else {
@@ -914,6 +993,9 @@ void wkal_elfldr_handle_connection(int fd, const wkal_elfldr_ops_t *ops) {
   }
 
   if (pid <= 0) {
+    if (cleared_timeouts) {
+      set_socket_timeouts(fd, WKAL_ELFLDR_IO_TIMEOUT_SEC);
+    }
     write_err(fd, "[elfldr.elf] Error spawning payload\r\n");
   }
 

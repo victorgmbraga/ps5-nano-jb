@@ -340,6 +340,20 @@ int main(void) {
     assert(rc == WKAL_LOCAL_DNS_UNCHANGED);
     assert(g.set_int_calls == 0 && g.set_str_calls == 0 && g.kernel_set_calls == 0);
 
+    /* 12. If primary_dns string write fails, manual dns_flag=1 must NOT be enabled. */
+    reset_mock();
+    g.current_profile = 1;
+    g.dns_flag[1] = 0;
+    strcpy(g.pdns[1], "");
+    g.set_str_rc = -9;
+    g.kernel_dns[0] = loopback;
+    g.kernel_dns_count = 1;
+    rc = wkal_local_dns_apply_with_ops(&mock_ops, &res);
+    assert(rc == WKAL_LOCAL_DNS_PARTIAL);
+    assert(res.regmgr_status == WKAL_LOCAL_DNS_ERR);
+    assert(g.dns_flag[1] == 0);
+    assert(g.set_int_calls == 0);
+
     puts("local_dns host unit tests passed.");
     return 0;
 }

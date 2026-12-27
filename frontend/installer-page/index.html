@@ -63,10 +63,19 @@
     try { if (typeof window.close === 'function') window.close(); } catch (_) {}
   }
 
+  function queryParam(name) {
+    if (typeof location === 'undefined' || !location.search) return null;
+    if (typeof URLSearchParams === 'function') {
+      return new URLSearchParams(location.search).get(name);
+    }
+    var m = new RegExp('(?:^|[?&])' + name + '=([^&#]*)').exec(location.search.slice(1));
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]); } catch (_) { return m[1]; }
+  }
+
   var match = /PlayStation 5\/(\d+\.\d+)/.exec(navigator.userAgent);
-  var params = typeof location !== 'undefined' && location.search ? new URLSearchParams(location.search) : null;
-  var fwArg = params ? params.get('fw') : null;
-  var isRetry = params ? params.get('retry') === '1' : false;
+  var fwArg = queryParam('fw');
+  var isRetry = queryParam('retry') === '1';
   if (!match && fwArg) {
     match = ['PlayStation 5/' + fwArg, fwArg];
   }
@@ -187,6 +196,8 @@
       if (failed || cacheReady || downloading) return;
       if (cache.status === cache.UPDATEREADY) {
         onUpdateReady();
+      } else if (cache.OBSOLETE !== undefined && cache.status === cache.OBSOLETE) {
+        exitFailed();
       } else if ((cache.IDLE !== undefined && cache.status === cache.IDLE) ||
                  (cache.CACHED !== undefined && cache.status === cache.CACHED)) {
         install();

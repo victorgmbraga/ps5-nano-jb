@@ -54,7 +54,7 @@ It skips Nano Store if the installed version is equal to or newer than the bundl
 
 ### Option A: Direct Install via Public DNS *(No PC or Existing Jailbreak Required)*
 
-Installs **Nano JB** (`kstuff-ng + ShadowMountPlus + nanoDNS`) **and** **Nano Store** directly from your PS5's User's Guide on firmwares **3.00–13.60**:
+Installs **Nano JB** (`kstuff-ng + ShadowMountPlus + nanoDNS + loopback elfldr`) **and** **Nano Store** directly from your PS5's User's Guide on firmwares **3.00–13.60**:
 
 1. On your PS5, go to **Settings → Network → Settings → Set Up Internet Connection → Advanced Settings → DNS Settings → Manual**:
    - **Primary DNS:** `147.224.218.57`
@@ -154,8 +154,8 @@ COMPANION_INSTALLER=0 HIDE_AFTER_LAUNCH=0 LOCAL_ELFLDR=0 ./build_release.sh
 - `make test` — runs the offline Python and Node.js suites covering
   - profiles, modular staging, and the release manifest
   - HTTP policy, WebKit cleanup, browser closure, and local DNS
-  - installer and runner flows, the combo runner, and companion installer policy and embedding
-  - the `SceShellCore` guard, `SceShellUI` hiding, and home screen placement
+  - installer and runner flows, the combo runner, the loopback ELF loader, and companion installer policy and embedding
+  - the `SceShellCore` guard, `SceShellUI` hiding, home screen placement, and shell icon sync
 - `make test-native` — runs the stubbed native installer helper tests.
 - `make all` / `make page` — compiles directly on the host (requires a local [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) via `PS5_PAYLOAD_SDK` or `/opt/ps5-payload-sdk`).
 - `make dev` — serves the built homescreen page locally at `http://127.0.0.1:8123` for preview.

@@ -62,8 +62,16 @@ def main():
 
         require("elfldr 127.0.0.1:9021" in by_id["nano-jb"]["summary"],
                 "nano-jb summary must note built-in loopback elfldr")
-        require(len(by_id["nano-jb"]["summary"]) < 160,
-                f"nano-jb summary exceeds Nano Store 160-byte buffer: {len(by_id['nano-jb']['summary'])}")
+        # Enforce PS5 Nano Store ManagerProfile buffer limits (store/manager.h).
+        for pid, entry in by_id.items():
+            require(len(entry["id"]) < 48, f"{pid} id exceeds 48-byte buffer")
+            require(len(entry["app_name"]) < 64, f"{pid} app_name exceeds 64-byte buffer")
+            require(len(entry["title_id"]) < 16, f"{pid} title_id exceeds 16-byte buffer")
+            require(len(entry["thread_name"]) < 32, f"{pid} thread_name exceeds 32-byte buffer")
+            require(len(entry["summary"]) < 160,
+                    f"{pid} summary exceeds Nano Store 160-byte buffer: {len(entry['summary'])}")
+            require(len(entry["elf"]) < 128, f"{pid} elf exceeds 128-byte buffer")
+            require(len(entry["url"]) < 320, f"{pid} url exceeds 320-byte buffer")
         require("sets DNS 127.0.0.1 on install" in by_id["nano-jb"]["summary"],
                 "nano-jb summary must note install-time DNS 127.0.0.1 setup")
         require("installs Nano Store" in by_id["nano-jb"]["summary"],

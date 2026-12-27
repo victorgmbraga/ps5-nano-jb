@@ -1,14 +1,12 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Build test ELFs that simulate a corrupted WebKit AppCache.
 #
 # Produces:
-#   installer-simulate-once.elf   - every cache download fails until the user
-#                                   confirms "Clear WebKit Data & Retry", then
-#                                   the post-clear retry succeeds (tests the
-#                                   full repair flow end to end)
-#   installer-simulate-always.elf - every cache download always fails, so the
-#                                   retry also errors (tests the terminal
-#                                   "Cache issue persists" path)
+#   installer-simulate-once.elf   - cache download fails until the one-shot
+#                                   silent self-heal clears the origin cache,
+#                                   then the ?retry=1 attempt succeeds
+#   installer-simulate-always.elf - cache download always fails, verifying the
+#                                   non-looping terminal failure path on retry=1
 #
 # The build ends with a normal (SIMULATE=0) installer.elf restored.
 #
@@ -18,8 +16,13 @@
 #   docker run --rm -v "$(pwd)":/src -w /src ps5-nano-jb-sdk \
 #       bash tools/build_cache_corruption_test_elfs.sh
 
-set -e
+set -euo pipefail
 cd "$(dirname "$0")/.."
+
+USER_ARGS=()
+if ! docker --version 2>/dev/null | grep -qi podman; then
+    USER_ARGS=(-u "$(id -u):$(id -g)")
+fi
 
 build() {
     local mode="$1"
@@ -27,7 +30,7 @@ build() {
         make clean all "SIMULATE=$mode"
     else
         echo "  (no local SDK - building via Docker ps5-nano-jb-sdk)"
-        docker run --rm -v "$(pwd)":/src -w /src ps5-nano-jb-sdk \
+        docker run --rm "${USER_ARGS[@]}" -v "$(pwd)":/src -w /src ps5-nano-jb-sdk \
             make clean all "SIMULATE=$mode"
     fi
 }

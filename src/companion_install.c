@@ -36,12 +36,23 @@ unsigned long wkal_companion_parse_version_num(const char *str) {
     return val;
 }
 
+static int valid_title_id(const char *tid) {
+    if (!tid)
+        return 0;
+    for (int i = 0; i < 9; i++) {
+        unsigned char c = (unsigned char)tid[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+            return 0;
+    }
+    return tid[9] == '\0';
+}
+
 int wkal_companion_should_install(const char *apps_root,
                                   const char *title_id,
                                   const char *expected_profile,
                                   const char *expected_repo,
                                   const char *bundled_tag) {
-    if (!apps_root || !title_id || strlen(title_id) != 9)
+    if (!apps_root || !valid_title_id(title_id))
         return 0;
 
     char param_path[320];
@@ -56,8 +67,8 @@ int wkal_companion_should_install(const char *apps_root,
     }
 
     struct stat st;
-    if (stat(param_path, &st) != 0)
-        return 1; /* Companion not installed yet */
+    if (stat(param_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+        return 1; /* Companion not installed yet or param.json is corrupt/empty */
 
     FILE *f = fopen(meta_path, "rb");
     if (!f)
@@ -123,7 +134,7 @@ int wkal_companion_verify_installed(const char *apps_root,
                                     const char *expected_profile,
                                     const char *expected_repo,
                                     const char *bundled_tag) {
-    if (!apps_root || !title_id || strlen(title_id) != 9)
+    if (!apps_root || !valid_title_id(title_id))
         return 0;
 
     char param_path[320];

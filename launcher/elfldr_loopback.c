@@ -137,6 +137,7 @@ static int stop_previous_elfldr(void) {
 }
 
 static void configure_client_socket(int fd) {
+  (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
 #ifdef SO_NOSIGPIPE
   int opt = 1;
   (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &opt, sizeof(opt));
@@ -159,6 +160,7 @@ static int serve_loopback(uint16_t port) {
     LOG_PERROR("socket");
     return -1;
   }
+  (void)fcntl(srvfd, F_SETFD, FD_CLOEXEC);
 
   if (setsockopt(srvfd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
     LOG_PERROR("setsockopt(SO_REUSEADDR)");

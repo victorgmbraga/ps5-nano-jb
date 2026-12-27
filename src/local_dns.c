@@ -51,11 +51,10 @@ static void apply_regmgr_key_triple(const wkal_local_dns_ops_t *ops,
         return;
     }
 
+    /* Write primary/secondary DNS addresses BEFORE enabling manual dns_flag=1
+     * so a partial RegMgr failure never leaves manual mode active with empty
+     * or stale DNS servers. */
     int write_err = 0;
-    if (need_flag) {
-        int rc = ops->reg_set_int(key_flag, LOCAL_DNS_MANUAL_FLAG);
-        if (rc != 0 && write_err == 0) write_err = rc;
-    }
     if (need_pdns) {
         char pdns_buf[WKAL_REGMGR_NET_DNS_STR_SIZE];
         memset(pdns_buf, 0, sizeof(pdns_buf));
@@ -67,6 +66,10 @@ static void apply_regmgr_key_triple(const wkal_local_dns_ops_t *ops,
         char sdns_buf[WKAL_REGMGR_NET_DNS_STR_SIZE];
         memset(sdns_buf, 0, sizeof(sdns_buf));
         int rc = ops->reg_set_str(key_sdns, sdns_buf, (int)sizeof(sdns_buf));
+        if (rc != 0 && write_err == 0) write_err = rc;
+    }
+    if (need_flag && write_err == 0) {
+        int rc = ops->reg_set_int(key_flag, LOCAL_DNS_MANUAL_FLAG);
         if (rc != 0 && write_err == 0) write_err = rc;
     }
 

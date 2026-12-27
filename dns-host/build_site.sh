@@ -108,23 +108,27 @@ mkdir -p "$RUN_DIR"
 
 profile_id="dns-${PROFILE_NAME}"
 tmp_prof="$WORK/${profile_id}.json"
-python3 - "$tmp_prof" "$profile_id" "$elf_rel" <<'PY'
-import json, sys
+python3 - "$ROOT" "$tmp_prof" "$PROFILE_NAME" "$profile_id" "$elf_rel" <<'PY'
+import json, os, sys
 
-out_path, profile_id, elf_rel = sys.argv[1:4]
+root, out_path, profile_name, profile_id, elf_rel = sys.argv[1:6]
+sys.path.insert(0, os.path.join(root, "tools"))
+from profile_config import load_profile
+
+base = load_profile(profile_name)
 prof = {
     "id": profile_id,
-    "app_name": "Nano JB",
-    "title_id": "WKKS00001",
-    "port": 18182,
-    "thread_name": "wkks.elf",
+    "app_name": base["app_name"],
+    "title_id": base["title_id"],
+    "port": base["port"],
+    "thread_name": base["thread_name"],
     "elf_prefix": profile_id,
-    "icon": "assets/kstuff-ng-icon.svg",
+    "icon": os.path.relpath(base["icon_path"], root),
     "hide_after_launch": False,
     "local_elfldr": False,
     "payload": {
-        "name": "Nano JB",
-        "process_name": "wkks.elf",
+        "name": base["app_name"],
+        "process_name": base["thread_name"],
         "path": elf_rel,
         "deduplicate": False,
         "retry_on_early_exit": False,

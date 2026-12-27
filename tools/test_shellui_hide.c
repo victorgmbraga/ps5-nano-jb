@@ -89,6 +89,13 @@ static void test_where_rewriter(void) {
   assert(wkal_sh_rewrite_where_u16(u16, ulen, "icon.titleId", "WKKS00001", out, sizeof(out)) == -1);
   ulen = ascii_to_u16("WHERE icon.visible = 1; DROP TABLE x", u16, 512);
   assert(wkal_sh_rewrite_where_u16(u16, ulen, "icon.titleId", "WKKS00001", out, sizeof(out)) == -1);
+  ulen = ascii_to_u16("WHERE icon.visible = 1 -- comment", u16, 512);
+  assert(wkal_sh_rewrite_where_u16(u16, ulen, "icon.titleId", "WKKS00001", out, sizeof(out)) == -1);
+  ulen = ascii_to_u16("WHERE icon.visible = 1 /* comment */", u16, 512);
+  assert(wkal_sh_rewrite_where_u16(u16, ulen, "icon.titleId", "WKKS00001", out, sizeof(out)) == -1);
+  /* Invalid title_id rejected directly inside rewriter */
+  ulen = ascii_to_u16("WHERE (icon.visible = 1)", u16, 512);
+  assert(wkal_sh_rewrite_where_u16(u16, ulen, "icon.titleId", "WKKS'0001", out, sizeof(out)) == -1);
 
   /* Identifiers merely containing keyword substrings (orderIndex, groupId) remain valid */
   ulen = ascii_to_u16("WHERE (icon.orderIndex > 0 AND icon.groupId = 2)", u16, 512);

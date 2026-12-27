@@ -26,7 +26,10 @@ function loadRunner(options = {}) {
           chain: {
             syscall: async (nr) => {
               assert.equal(nr, 24, 'expected SYS_getuid (24)');
-              return { low: options.jailbroken ? 0 : 1000, hi: 0 };
+              return {
+                low: options.jailbroken ? 0 : (options.uidLow !== undefined ? options.uidLow : 1000),
+                hi: options.uidHi !== undefined ? options.uidHi : 0,
+              };
             },
           },
         };
@@ -97,6 +100,16 @@ function loadRunner(options = {}) {
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(env.counts().relapseCalls, 1);
     assert.equal(env.counts().closeCalls, 1, 'Autorun catch must close browser on unhandled failure');
+  }
+
+  // Flow F: Concurrent calls are single-flight and non-zero uid.hi is NOT treated as uid 0.
+  {
+    const env = loadRunner({ uidLow: 0, uidHi: 1 });
+    const [r1, r2] = await Promise.all([env.run(), env.run()]);
+    assert.equal(r1.skipped, false, 'non-zero uid.hi must not be mistaken for root uid 0');
+    assert.equal(r2.skipped, false);
+    assert.equal(env.counts().initCalls, 1, 'Concurrent runAutoloader calls must be single-flight');
+    assert.equal(env.counts().relapseCalls, 1, 'Relapse must execute only once');
   }
 
   // Modular AppCache build architecture:

@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdatomic.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <microhttpd.h>
@@ -120,6 +121,13 @@ static void write_nano_install_meta(void) {
         return;
     }
 
+    struct stat st;
+    if ((lstat(path, &st) == 0 && !S_ISREG(st.st_mode)) ||
+        (lstat(tmp_path, &st) == 0 && !S_ISREG(st.st_mode))) {
+        installer_log("[WKALI] Warning: refusing to overwrite non-regular %s.\n", path);
+        return;
+    }
+
     FILE *f = fopen(tmp_path, "wb");
     if (!f) {
         installer_log("[WKALI] Warning: failed to open %s for writing.\n", tmp_path);
@@ -163,6 +171,9 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
     (void)cls;
     (void)version;
     (void)upload_data;
+
+    if (!url || !method)
+        return MHD_NO;
 
     int64_t now_ms = wkal_monotonic_ms();
     if (now_ms > 0)
@@ -208,9 +219,11 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         return MHD_YES;
     }
 
-    /* Consume any request body before dispatching. Action routes never need
-     * one; this keeps MHD from repeatedly calling the handler for a body. */
+    /* Action routes never expect a request body; discard small accidental
+     * payloads and drop oversized uploads immediately. */
     if (upload_data_size != NULL && *upload_data_size != 0) {
+        if (*upload_data_size > 4096u)
+            return MHD_NO;
         *upload_data_size = 0;
         return MHD_YES;
     }
@@ -341,9 +354,9 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
         http_status = MHD_HTTP_OK;
         atomic_store(&http_keep_running, 0);
     } else if (strcmp(url, ROUTE_CLEAR_WEBKIT_DATA) == 0) {
-        if (atomic_load(&install_completed)) {
-            installer_log("[WKALI] Origin cache clear ignored after install completion.\n");
-            const char *done = "Install already completed";
+        if (atomic_load(&install_completed) || atomic_load(&install_in_progress)) {
+            installer_log("[WKALI] Origin cache clear ignored while install is active or completed.\n");
+            const char *done = "Install active or completed";
             resp = MHD_create_response_from_buffer(strlen(done), (void *)done,
                                                    MHD_RESPMEM_PERSISTENT);
             if (resp)
@@ -463,6 +476,7 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
     if (!resp)
         return MHD_NO;
 
+    MHD_add_response_header(resp, "X-Content-Type-Options", "nosniff");
     if (action_route(url)) {
         MHD_add_response_header(resp, "Cache-Control", "no-store");
     }

@@ -239,9 +239,15 @@ operations are redirected into a temporary tree.
 - `tools/test_home_placement.py` — validates Games-tab placement
   (`displayLocation` / `sortPriority`) helpers and SQLite `app.db`/`appinfo.db`
   synchronization fixtures.
+- `tools/test_local_dns.py` — validates `NET_01_10` / legacy `NET_IP_*` RegMgr
+  key math, safe write ordering, secondary DNS leak guard, and kernel DNS updates.
+- `tools/test_companion_install.py` — checks companion version parsing,
+  install/upgrade/no-downgrade/repair policy, and compressed asset embedding.
 - `tools/test_shell_icon.py` — verifies embedded 512×512 PNG patching inside
   payload ELFs (`tools/patch_elf_icon.py`) and existing-install homescreen,
   `appmeta`, and notification icon synchronization (`src/shell_icon_sync.c`).
+- `tools/test_manifest.py` — validates generated release `manifest.json`
+  digests, URLs, and PS5 Nano Store field-size contracts.
 - `tools/test_installer.js` & `tools/test_selection_flow.js` — verify the silent
   installer page, cache events, marker gate, firmware gating, browser auto-close,
   and pointer redirection.

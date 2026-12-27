@@ -764,6 +764,11 @@ static int hp_apply_paths_ex(const char *app_db_path,
     char *patched_cjson = NULL;
     int rc = WKAL_HP_ERR_DB;
 
+    struct stat app_st;
+    if (lstat(app_db_path, &app_st) != 0 || !S_ISREG(app_st.st_mode)) {
+        goto out;
+    }
+
     if (sqlite3_open_v2(app_db_path, &app_db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK ||
         sqlite3_db_readonly(app_db, "main") != 0) {
         goto out;
@@ -781,8 +786,9 @@ static int hp_apply_paths_ex(const char *app_db_path,
 
     if (appinfo_db_path && appinfo_db_path[0]) {
         struct stat info_st;
-        if (stat(appinfo_db_path, &info_st) == 0) {
-            if (sqlite3_open_v2(appinfo_db_path, &info_db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK ||
+        if (lstat(appinfo_db_path, &info_st) == 0) {
+            if (!S_ISREG(info_st.st_mode) ||
+                sqlite3_open_v2(appinfo_db_path, &info_db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK ||
                 sqlite3_db_readonly(info_db, "main") != 0) {
                 goto out;
             }

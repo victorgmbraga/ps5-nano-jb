@@ -256,6 +256,15 @@ const runInstaller = options => setup('frontend/installer-page/index.html',
     assert.equal(missed.timers.size, 0, 'all timers must be cleared after install');
   }
 
+  // Missed OBSOLETE status settles cleanly at 5s instead of waiting 60s.
+  {
+    const obs = runInstaller({ status: 3, trackTimers: true });
+    obs.fireTimersByDelay(5000);
+    await flush();
+    assertAction(obs, '/exit');
+    assert.equal(obs.closed(), 1);
+  }
+
   // Stall timeout mid-download triggers one-shot self-heal; progress resets timer.
   {
     const stalled = runInstaller({ status: 2, trackTimers: true });

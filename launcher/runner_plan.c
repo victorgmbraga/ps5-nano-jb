@@ -56,12 +56,19 @@ static int prepare_payload_buffer(const wkal_payload_asset_t *p,
   *out_size = 0;
   *out_owned = NULL;
 
+  const char *label = p->name ? p->name : (p->process_name ? p->process_name : "payload");
+
   if (!p->data || p->stored_size == 0 || p->orig_size == 0) {
-    runner_logf(ops, "runner: %s payload asset is empty", p->name);
+    runner_logf(ops, "runner: %s payload asset is empty", label);
     return 0;
   }
 
   if (!p->compressed) {
+    if (p->stored_size < p->orig_size) {
+      runner_logf(ops, "runner: %s uncompressed size mismatch (stored=%zu, orig=%zu)",
+                  label, p->stored_size, p->orig_size);
+      return 0;
+    }
     *out_elf = p->data;
     *out_size = p->orig_size;
     return 1;
@@ -70,7 +77,7 @@ static int prepare_payload_buffer(const wkal_payload_asset_t *p,
   uint8_t *buf = (uint8_t *)malloc(p->orig_size);
   if (!buf) {
     runner_logf(ops, "runner: out of memory inflating %s (%zu bytes)",
-                p->name, p->orig_size);
+                label, p->orig_size);
     return 0;
   }
 
@@ -79,7 +86,7 @@ static int prepare_payload_buffer(const wkal_payload_asset_t *p,
   int err = puff(buf, &destlen, p->data, &sourcelen);
   if (err != 0 || destlen != (unsigned long)p->orig_size) {
     runner_logf(ops, "runner: inflate failed for %s (err=%d, got=%lu, exp=%zu)",
-                p->name, err, destlen, p->orig_size);
+                label, err, destlen, p->orig_size);
     free(buf);
     return 0;
   }

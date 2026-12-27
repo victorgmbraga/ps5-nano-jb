@@ -27,33 +27,39 @@
     }
   }
 
-  async function runAutoloader() {
-    // Silence logger and alert calls from the vendored Wobkot runtime.
-    window.writeLog = function () {};
-    window.alert = function () {};
-    window.WKAL_CLOSE_BROWSER = closeBrowser;
+  var activeRun = null;
 
-    var config = window.WKAL_PAGE || {};
-    var appName = config.appName || 'PS5 Nano JB';
-    if (typeof document !== 'undefined' && config.version) {
-      document.title = appName + ' v' + config.version +
-        (config.buildTime ? ' (built ' + config.buildTime + ')' : '');
-    }
+  function runAutoloader() {
+    if (activeRun) return activeRun;
+    activeRun = (async function () {
+      // Silence logger and alert calls from the vendored Wobkot runtime.
+      window.writeLog = function () {};
+      window.alert = function () {};
+      window.WKAL_CLOSE_BROWSER = closeBrowser;
 
-    var wobkot = window.wobkot;
-    if (!wobkot || typeof wobkot.initialize !== 'function' || typeof wobkot.runRelapse !== 'function') {
-      throw new Error('Wobkot runtime is unavailable');
-    }
+      var config = window.WKAL_PAGE || {};
+      var appName = config.appName || 'PS5 Nano JB';
+      if (typeof document !== 'undefined' && config.version) {
+        document.title = appName + ' v' + config.version +
+          (config.buildTime ? ' (built ' + config.buildTime + ')' : '');
+      }
 
-    var runtime = await wobkot.initialize();
-    if (await isJailbroken(runtime.chain)) {
+      var wobkot = window.wobkot;
+      if (!wobkot || typeof wobkot.initialize !== 'function' || typeof wobkot.runRelapse !== 'function') {
+        throw new Error('Wobkot runtime is unavailable');
+      }
+
+      var runtime = await wobkot.initialize();
+      if (await isJailbroken(runtime.chain)) {
+        closeBrowser();
+        return { skipped: true };
+      }
+
+      await wobkot.runRelapse();
       closeBrowser();
-      return { skipped: true };
-    }
-
-    await wobkot.runRelapse();
-    closeBrowser();
-    return { skipped: false };
+      return { skipped: false };
+    })();
+    return activeRun;
   }
 
   window.WKAL_RUN_AUTOLOADER = runAutoloader;

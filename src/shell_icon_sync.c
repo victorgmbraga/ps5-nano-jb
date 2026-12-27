@@ -10,6 +10,7 @@
  */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,7 +24,7 @@ static int file_differs(const char *path, const uint8_t *expected, size_t size) 
     struct stat st;
     if (lstat(path, &st) != 0)
         return 1;
-    if (!S_ISREG(st.st_mode) || (size_t)st.st_size != size)
+    if (!S_ISREG(st.st_mode) || st.st_size < 0 || (uint64_t)st.st_size != (uint64_t)size)
         return 1;
 
     FILE *f = fopen(path, "rb");
@@ -61,9 +62,23 @@ static int write_bytes(const char *path, const uint8_t *data, size_t size) {
     if (lstat(tmp_path, &st) == 0 && !S_ISREG(st.st_mode))
         return -1;
 
-    FILE *f = fopen(tmp_path, "wb");
-    if (!f)
+    int open_flags = O_WRONLY | O_CREAT | O_TRUNC;
+#ifdef O_NOFOLLOW
+    open_flags |= O_NOFOLLOW;
+#endif
+#ifdef O_CLOEXEC
+    open_flags |= O_CLOEXEC;
+#endif
+    int fd = open(tmp_path, open_flags, 0644);
+    if (fd < 0)
         return -1;
+
+    FILE *f = fdopen(fd, "wb");
+    if (!f) {
+        close(fd);
+        (void)unlink(tmp_path);
+        return -1;
+    }
     size_t written = fwrite(data, 1, size, f);
     int io_err = ferror(f);
     if (!io_err && written == size && fflush(f) != 0)

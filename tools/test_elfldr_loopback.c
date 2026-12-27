@@ -424,7 +424,8 @@ static void test_socket_elf_and_self(void) {
   assert(g_ctx.last_tail == 0x5E);
   assert(strcmp(g_ctx.last_argv[0], "payload.self") == 0);
 
-  /* 5. Reject non-x86_64, big-endian, and phdr-less ELFs cleanly. */
+  /* 5. Reject non-x86_64, big-endian, bad e_type, phdr-less, filesz>memsz,
+   *    excessive virtual span, and OOB R_X86_64_RELATIVE ELFs cleanly. */
   uint8_t bad_elf[512];
   size_t bad_len = build_elf_shdr_at_end(bad_elf, sizeof(bad_elf), 0x11);
   assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == 0);
@@ -434,8 +435,59 @@ static void test_socket_elf_and_self(void) {
   ((Elf64_Ehdr *)bad_elf)->e_machine = EM_AARCH64;
   assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
   ((Elf64_Ehdr *)bad_elf)->e_machine = EM_X86_64;
+  ((Elf64_Ehdr *)bad_elf)->e_type = ET_REL;
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+  ((Elf64_Ehdr *)bad_elf)->e_type = ET_DYN;
   ((Elf64_Ehdr *)bad_elf)->e_phnum = 0;
   assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+
+  bad_len = build_elf_shdr_at_end(bad_elf, sizeof(bad_elf), 0x12);
+  Elf64_Phdr *bad_ph = (Elf64_Phdr *)(bad_elf + sizeof(Elf64_Ehdr));
+  bad_ph->p_memsz = 16; /* < p_filesz (128) */
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+  bad_ph->p_memsz = (uint64_t)WKAL_ELFLDR_MAX_VIRTUAL_SIZE + 0x10000u;
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+
+  /* OOB R_X86_64_RELATIVE relocation must be rejected before elfldr_load(). */
+  bad_len = build_elf_shdr_at_end(bad_elf, sizeof(bad_elf), 0x13);
+  Elf64_Ehdr *reh = (Elf64_Ehdr *)bad_elf;
+  Elf64_Shdr *rsh = (Elf64_Shdr *)(bad_elf + reh->e_shoff);
+  rsh->sh_type = SHT_RELA;
+  rsh->sh_size = sizeof(Elf64_Rela);
+  Elf64_Rela bad_rela;
+  memset(&bad_rela, 0, sizeof(bad_rela));
+  bad_rela.r_offset = 0x50000; /* outside 16 KiB aligned virtual span */
+  bad_rela.r_info = R_X86_64_RELATIVE;
+  memcpy(bad_elf + rsh->sh_offset, &bad_rela, sizeof(bad_rela));
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+
+  /* 6. Failed sanity_check must preserve client socket timeouts (not clear them). */
+  reset_ctx();
+  g_ctx.fail_sanity = 1;
+  len = build_elf_shdr_at_end(elf, sizeof(elf), 0xE6);
+  assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+  tv.tv_sec = WKAL_ELFLDR_IO_TIMEOUT_SEC;
+  tv.tv_usec = 0;
+  assert(setsockopt(sv[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) == 0);
+  assert(setsockopt(sv[0], SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) == 0);
+  send_all(sv[1], elf, len);
+  wkal_elfldr_handle_connection(sv[0], &mock_ops);
+  struct timeval got_tv;
+  socklen_t got_len = sizeof(got_tv);
+  assert(getsockopt(sv[0], SOL_SOCKET, SO_SNDTIMEO, &got_tv, &got_len) == 0);
+  assert(got_tv.tv_sec == WKAL_ELFLDR_IO_TIMEOUT_SEC);
+  close(sv[0]);
+  close(sv[1]);
+  assert(g_ctx.elf_spawns == 0);
+
+  /* 7. Stray CR or control char inside file:/ URI line must be rejected. */
+  reset_ctx();
+  assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+  send_all(sv[1], "file:/data/a\rb.elf\n", 19);
+  wkal_elfldr_handle_connection(sv[0], &mock_ops);
+  close(sv[0]);
+  close(sv[1]);
+  assert(g_ctx.elf_spawns == 0 && g_ctx.self_spawns == 0);
 }
 
 static void test_socket_file_uri_and_rejections(const char *tmp_dir) {
@@ -641,6 +693,7 @@ static void test_real_elf_if_provided(const char *elf_file) {
   assert(wkal_elfldr_read_elf_fd(sv[0], WKAL_ELFLDR_MAX_PAYLOAD_SIZE, &net_buf, &net_size) == 0);
   assert(net_size == disk_size);
   assert(memcmp(net_buf, disk_buf, disk_size) == 0);
+  assert(wkal_elfldr_validate_elf_buf(net_buf, net_size) == 0);
 
   uint8_t done = 1;
   (void)write(sv[0], &done, 1);
