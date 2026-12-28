@@ -34,7 +34,7 @@ Both shortcuts can coexist with the original
 [WebKit Autoloader](https://github.com/itsPLK/ps5-webkit-autoloader)
 (`WKAL00001`, port `18181`), from which Nano JB was derived.
 
-**Nano JB** bundles [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.05` →
+**Nano JB** bundles [kstuff-ng](https://github.com/EchoStretch/kstuff-ng) `v1.06` →
 [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) `1.17beta13b` →
 [nanoDNS](https://github.com/drakmor/nanoDNS) `0.4a` → a built-in hardened
 loopback **ELF Loader** (`127.0.0.1:9021`) for native on-console apps such as

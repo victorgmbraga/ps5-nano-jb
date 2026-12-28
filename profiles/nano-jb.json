@@ -17,18 +17,18 @@
     "title_id": "WKMG00001",
     "thread_name": "wkmn.elf",
     "repo": "victorgmbraga/ps5-nano-store",
-    "tag": "v9",
-    "asset": "nano-store-shortcut_v9.elf",
-    "sha256": "146a4f13a7804f11a087d78e4585291d3244c80d90940c4cef65fe4f148cc252"
+    "tag": "v13",
+    "asset": "nano-store-shortcut_v13.elf",
+    "sha256": "2f5cb4195ac3e6becb7191f79ed4b40844946530f48abc325e80cbb151a43a63"
   },
   "payloads": [
     {
       "name": "kstuff-ng",
       "process_name": "kstuff.elf",
       "repo": "EchoStretch/kstuff-ng",
-      "tag": "v1.05",
+      "tag": "v1.06",
       "asset": "kstuff.elf",
-      "sha256": "9eaf97eb17fe570ae8d30d553ff4b980252304ee06826070a5c565245e20bdcf",
+      "sha256": "6dc551d67cbdf35fcaa5bf7f6f23c69e41b0304ebad8f32c5c5a19f1563663e3",
       "deduplicate": true,
       "retry_on_early_exit": true,
       "verify_ms": 1500,
