@@ -250,9 +250,14 @@ with open(out_path, "w", encoding="utf-8") as f:
 print(f"Rendered lightweight countdown {out_path} ({len(html)} bytes)")
 PY
 
+# Ensure staged files and directories are world-readable regardless of host
+# umask so the non-root nginx worker (uid 101) can serve them cleanly.
+chmod -R u+rwX,go+rX,go-w "$STAGE_SITE"
+
 # Swap contents inside SITE_DIR in place only after staging succeeds completely,
 # keeping SITE_DIR's inode intact if nginx already bind-mounts it.
 mkdir -p "$SITE_DIR"
+chmod 0755 "$SITE_DIR"
 SITE_BACKUP="$WORK/site-backup"
 mkdir -p "$SITE_BACKUP"
 shopt -s dotglob nullglob

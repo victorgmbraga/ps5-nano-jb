@@ -40,9 +40,11 @@ Both shortcuts can coexist with the original
 loopback **ELF Loader** (`127.0.0.1:9021`) for native on-console apps such as
 ProsperoStore.
 
-**Nano Store** runs on the console at `127.0.0.1:18199`. It can install, update,
-or uninstall Nano JB and these utility shortcuts — ELF Loader, FTP, SMB, Web Server,
-File Manager, PS5Save, PSWloader, and PS5 Linux.
+**Nano Store** runs on the console at `127.0.0.1:18199`. It can install and
+update Nano JB, native PS5 homebrew packages (such as ProsperoStore), and
+utility shortcuts — ELF Loader, FTP, SMB, Web Server, File Manager, PS5Save,
+PSWloader, PS5 Linux, and more (apps are removed normally from the PS5 home
+screen).
 
 The installer checks `/user/app/WKMG00001`. If Nano Store is missing or the
 installed version is older or legacy, it installs the bundled copy offline.

@@ -11,12 +11,14 @@ import hashlib
 import io
 import os
 import sys
+import tempfile
 import time
 import urllib.request
 import zipfile
 
 dest_dir = sys.argv[1]
 SQLITE_URL = "https://www.sqlite.org/2024/sqlite-amalgamation-3460100.zip"
+MAX_DOWNLOAD_BYTES = 16 * 1024 * 1024
 EXPECTED = {
     "sqlite3.c": "6c35bc5f7f85eac9c49928bacbb02bb694b547aabf69197e058cca245ad80e83",
     "sqlite3.h": "89b62c671c5964e137409ce034941b7b05a3af2c9875aba41f47f9483d0c2515",
@@ -62,7 +64,10 @@ for attempt in range(5):
             SQLITE_URL, headers={"User-Agent": "ps5-nano-jb-build"}
         )
         with _HTTPS_OPENER.open(req, timeout=60) as resp:
-            blob = resp.read()
+            raw = resp.read(MAX_DOWNLOAD_BYTES + 1)
+            if len(raw) > MAX_DOWNLOAD_BYTES:
+                raise ValueError(f"SQLite download exceeds {MAX_DOWNLOAD_BYTES} bytes limit")
+            blob = raw
         break
     except Exception as exc:
         last_err = exc
@@ -98,10 +103,18 @@ if set(extracted) != set(EXPECTED):
 
 for name, data in extracted.items():
     final = os.path.join(dest_dir, name)
-    tmp = final + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, final)
+    fd, tmp = tempfile.mkstemp(prefix=f".{name}.", dir=dest_dir)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, final)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 print(f"SQLite amalgamation (3.46.1) verified in {dest_dir}.")
 PY

@@ -17,6 +17,7 @@ MAX_UNCOMPRESSED_BYTES=$((64 * 1024 * 1024))
 MAX_ENTRIES=256
 
 mkdir -p "$SITE_DIR"
+chmod u+rwx,go+rx,go-w "$SITE_DIR" 2>/dev/null || true
 
 WORK_DIR="${PS5_DNS_WORK_DIR:-}"
 if [ -z "$WORK_DIR" ]; then

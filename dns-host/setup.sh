@@ -39,6 +39,7 @@ cert_matches_server() {
     openssl x509 -in certs/manuals.crt -noout -checkend 604800 >/dev/null 2>&1 || return 1
     local san escaped_ip
     san="$(openssl x509 -in certs/manuals.crt -noout -ext subjectAltName 2>/dev/null || true)"
+    grep -Eq "(^|[^A-Za-z0-9.-])DNS:manuals\.playstation\.net([^A-Za-z0-9.-]|$)" <<< "$san" || return 1
     escaped_ip="${SERVER_IP//./\\.}"
     grep -Eq "(^|[^0-9.])IP Address:${escaped_ip}([^0-9.]|$)" <<< "$san" || return 1
     local crt_pub key_pub

@@ -765,6 +765,16 @@ def main():
             "process_name exceeding 19-char kernel limit",
         )
 
+        # HTTP downgrade redirect in check_updates must be refused.
+        redir_blocked = False
+        try:
+            check_updates._HttpsOnlyRedirectHandler().redirect_request(
+                None, None, 302, "Found", {}, "http://evil.example/releases"
+            )
+        except ValueError:
+            redir_blocked = True
+        require(redir_blocked, "non-HTTPS redirect must be rejected by check_updates")
+
     print("Profile checks passed: validation, PNG icons, update checker, upstream isolation, custom shortcut staging and collision guards.")
 
 

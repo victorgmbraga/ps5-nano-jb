@@ -48,6 +48,7 @@ RESERVED_UPSTREAM_TITLE_IDS = {
 RESERVED_UPSTREAM_PORTS = {
     18181: "upstream ps5-webkit-autoloader",
     18180: "ps5-webkit-remote-loader",
+    18191: "PS5 Nano Store AppCache",
     18199: "PS5 Nano Store HTTP server",
 }
 

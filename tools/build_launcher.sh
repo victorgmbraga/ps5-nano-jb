@@ -189,6 +189,9 @@ for idx, p in enumerate(payloads):
 
     with open(src, "rb") as f:
         raw = f.read()
+    if len(raw) < 4 or raw[:4] != b"\x7fELF":
+        print(f"Error: {src} is not a valid ELF binary.", file=sys.stderr)
+        sys.exit(1)
 
     if p.get("shell_icon"):
         png_path = shell_icon["png_path"] if shell_icon else ""

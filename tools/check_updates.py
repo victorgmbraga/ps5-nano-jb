@@ -15,16 +15,35 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from profile_config import validate_all_profiles
 
 GITHUB_API = "https://api.github.com"
+MAX_API_RESPONSE_BYTES = 8 * 1024 * 1024
 RE_VERSIONED_ASSET = re.compile(
     r"^(?P<prefix>.+?[-_])(?P<v>v?)\d+(?:\.\d+)*(?:[-._A-Za-z0-9]*)?(?P<ext>\.[^.]+)$"
 )
 RE_PRERELEASE_TAG = re.compile(r"(?:^|[-._\d])(?:alpha|beta|rc|pre|dev)(?:$|[-._\d])", re.IGNORECASE)
 RE_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not str(newurl).lower().startswith("https://"):
+            raise ValueError(f"Refusing non-HTTPS redirect target: {newurl}")
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None and req is not None:
+            old_host = urllib.parse.urlparse(req.full_url).netloc.lower()
+            new_host = urllib.parse.urlparse(str(newurl)).netloc.lower()
+            if old_host != new_host:
+                new_req.headers.pop("Authorization", None)
+                new_req.unredirected_hdrs.pop("Authorization", None)
+        return new_req
+
+
+_HTTPS_OPENER = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
 
 
 def is_prerelease_tag(tag):
@@ -43,12 +62,17 @@ def _fetch_releases(repo, token="", per_page=30, attempts=3):
     for attempt in range(attempts):
         req = urllib.request.Request(url, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+            with _HTTPS_OPENER.open(req, timeout=20) as resp:
+                raw = resp.read(MAX_API_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_API_RESPONSE_BYTES:
+                    raise ValueError(f"GitHub API response exceeds {MAX_API_RESPONSE_BYTES} bytes limit")
+                return json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 403, 404):
                 raise
             last = exc
+        except ValueError:
+            raise
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             last = exc
         if attempt + 1 < attempts:
@@ -266,7 +290,7 @@ def main(argv=None):
                 if repo not in release_cache:
                     release_cache[repo] = _fetch_releases(repo, token=token)
                 results.append(compare_profile_release(profile, release_cache[repo], payload=payload))
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
                 errors += 1
                 has_multiple = (
                     len(profile.get("payloads") or []) > 1

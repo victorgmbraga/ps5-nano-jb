@@ -12,6 +12,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -162,6 +163,12 @@ def extract_zip_member(zip_bytes, archive_member):
                         file=sys.stderr,
                     )
                     sys.exit(1)
+            if member.flag_bits & 0x1:
+                print(
+                    f"Error: encrypted archive member {archive_member!r} is not supported.",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
             if member.file_size > MAX_PAYLOAD_BYTES:
                 print(
                     f"Error: archive member {archive_member!r} exceeds {MAX_PAYLOAD_BYTES} bytes.",
@@ -195,14 +202,17 @@ def extract_zip_member(zip_bytes, archive_member):
 
 
 def write_atomic(path, data, binary=False):
-    tmp = path + ".tmp"
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=parent)
     mode = "wb" if binary else "w"
     kwargs = {} if binary else {"encoding": "utf-8"}
     try:
-        with open(tmp, mode, **kwargs) as f:
+        with os.fdopen(fd, mode, **kwargs) as f:
             f.write(data)
+        os.chmod(tmp, 0o644)
         os.replace(tmp, path)
-    except Exception:
+    except BaseException:
         try:
             os.unlink(tmp)
         except OSError:
