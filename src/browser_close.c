@@ -56,16 +56,17 @@ int wkal_browser_is_running(void) {
     uint8_t *end = buf + buf_size;
 
     while ((size_t)(end - ptr) >= sizeof(struct kinfo_proc)) {
-        struct kinfo_proc *ki = (struct kinfo_proc *)ptr;
-        if (ki->ki_structsize < (int)sizeof(struct kinfo_proc) ||
-            (size_t)ki->ki_structsize > (size_t)(end - ptr)) {
+        struct kinfo_proc ki;
+        memcpy(&ki, ptr, sizeof(ki));
+        if (ki.ki_structsize < (int)sizeof(struct kinfo_proc) ||
+            (size_t)ki.ki_structsize > (size_t)(end - ptr)) {
             break;
         }
-        if (strncmp(ki->ki_comm, WKAL_BROWSER_PROCESS, sizeof(ki->ki_comm)) == 0) {
+        if (strncmp(ki.ki_comm, WKAL_BROWSER_PROCESS, sizeof(ki.ki_comm)) == 0) {
             running = 1;
             break;
         }
-        ptr += ki->ki_structsize;
+        ptr += (size_t)ki.ki_structsize;
     }
 
     free(buf);

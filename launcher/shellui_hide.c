@@ -243,12 +243,17 @@ void wkal_sh_build_trampoline(uint8_t out[64], const uint8_t *orig_bytes,
     return;
   }
   memcpy(out, orig_bytes, orig_len);
-  out[orig_len + 0] = 0x48;
-  out[orig_len + 1] = 0xb8;
+  /* RIP-relative indirect jump (14 bytes): jmp qword ptr [rip + 0]; <addr64>.
+   * Safe on our RX trampoline page (non-XOM) and preserves every GPR/flag
+   * (including RAX when the prologue initializes it, e.g. xor eax, eax). */
+  out[orig_len + 0] = 0xff;
+  out[orig_len + 1] = 0x25;
+  out[orig_len + 2] = 0x00;
+  out[orig_len + 3] = 0x00;
+  out[orig_len + 4] = 0x00;
+  out[orig_len + 5] = 0x00;
   uint64_t addr64 = (uint64_t)resume_addr;
-  memcpy(out + orig_len + 2, &addr64, sizeof(addr64));
-  out[orig_len + 10] = 0xff;
-  out[orig_len + 11] = 0xe0;
+  memcpy(out + orig_len + 6, &addr64, sizeof(addr64));
 }
 
 int wkal_sh_build_trampoline_reloc(uint8_t out[64], uintptr_t orig_addr,
@@ -269,7 +274,7 @@ int wkal_sh_build_trampoline_reloc(uint8_t out[64], uintptr_t orig_addr,
     }
     if (is_rip) {
       /* Relocate: 80 3d <disp32> <imm8>  ->  movabs r11, abs; cmpb [r11], imm8 */
-      if (opos + 14 + 12 > 64) {
+      if (opos + 14 + 14 > 64) {
         return -1;
       }
       int32_t disp = 0;
@@ -286,7 +291,7 @@ int wkal_sh_build_trampoline_reloc(uint8_t out[64], uintptr_t orig_addr,
       out[opos + 13] = imm8;
       opos += 14;
     } else {
-      if (opos + ilen + 12 > 64) {
+      if (opos + ilen + 14 > 64) {
         return -1;
       }
       memcpy(out + opos, orig_bytes + ipos, ilen);
@@ -294,12 +299,15 @@ int wkal_sh_build_trampoline_reloc(uint8_t out[64], uintptr_t orig_addr,
     }
     ipos += ilen;
   }
-  out[opos + 0] = 0x48;
-  out[opos + 1] = 0xb8;
+  /* Zero-clobber RIP-relative indirect jump: jmp qword ptr [rip + 0]; <addr64> */
+  out[opos + 0] = 0xff;
+  out[opos + 1] = 0x25;
+  out[opos + 2] = 0x00;
+  out[opos + 3] = 0x00;
+  out[opos + 4] = 0x00;
+  out[opos + 5] = 0x00;
   uint64_t addr64 = (uint64_t)resume_addr;
-  memcpy(out + opos + 2, &addr64, sizeof(addr64));
-  out[opos + 10] = 0xff;
-  out[opos + 11] = 0xe0;
+  memcpy(out + opos + 6, &addr64, sizeof(addr64));
   return 0;
 }
 
@@ -1183,20 +1191,21 @@ static pid_t sh_find_shellui_pid(void) {
   size_t cand_count = 0;
   pid_t self = getpid();
   for (size_t off = 0; off + sizeof(struct kinfo_proc) <= sz;) {
-    struct kinfo_proc *p = (struct kinfo_proc *)(buf + off);
-    if (p->ki_structsize <= 0 ||
-        (size_t)p->ki_structsize < sizeof(*p) ||
-        off + (size_t)p->ki_structsize > sz) {
+    struct kinfo_proc p;
+    memcpy(&p, buf + off, sizeof(p));
+    if (p.ki_structsize <= 0 ||
+        (size_t)p.ki_structsize < sizeof(p) ||
+        off + (size_t)p.ki_structsize > sz) {
       cand_count = 0;
       break;
     }
-    if (strcmp(p->ki_comm, "SceShellUI") == 0 && p->ki_pid != self &&
+    if (strcmp(p.ki_comm, "SceShellUI") == 0 && p.ki_pid != self &&
         cand_count < (sizeof(cands) / sizeof(cands[0]))) {
-      cands[cand_count].pid = (int32_t)p->ki_pid;
+      cands[cand_count].pid = (int32_t)p.ki_pid;
       cands[cand_count].has_home_modules = 0;
       cand_count++;
     }
-    off += (size_t)p->ki_structsize;
+    off += (size_t)p.ki_structsize;
   }
   free(buf);
 
@@ -1233,14 +1242,17 @@ static int sh_find_module_ranges(pid_t pid, uintptr_t base,
   uintptr_t mod_end = base;
   int started = 0;
   for (size_t off = 0; off + sizeof(struct kinfo_vmentry) <= sz;) {
-    struct kinfo_vmentry *v = (struct kinfo_vmentry *)(vbuf + off);
-    if (v->kve_structsize <= 0 || off + (size_t)v->kve_structsize > sz) {
+    struct kinfo_vmentry v;
+    memcpy(&v, vbuf + off, sizeof(v));
+    if (v.kve_structsize <= 0 ||
+        (size_t)v.kve_structsize < sizeof(v) ||
+        off + (size_t)v.kve_structsize > sz) {
       break;
     }
-    uintptr_t s = (uintptr_t)v->kve_start;
-    uintptr_t e = (uintptr_t)v->kve_end;
+    uintptr_t s = (uintptr_t)v.kve_start;
+    uintptr_t e = (uintptr_t)v.kve_end;
     if (e <= s) {
-      off += (size_t)v->kve_structsize;
+      off += (size_t)v.kve_structsize;
       continue;
     }
     if (!started && s <= base && base < e) {
@@ -1257,10 +1269,10 @@ static int sh_find_module_ranges(pid_t pid, uintptr_t base,
       }
     }
     if (started) {
-      if (!out->exec_start && (v->kve_protection & KVME_PROT_EXEC)) {
+      if (!out->exec_start && (v.kve_protection & KVME_PROT_EXEC)) {
         out->exec_start = s;
         out->exec_end = e;
-      } else if (v->kve_protection == KVME_PROT_READ &&
+      } else if (v.kve_protection == KVME_PROT_READ &&
                  (e - s) >= 0x4000 && (e - s) <= SH_MAX_RO_SCAN_SZ &&
                  out->ro_count < SH_MAX_RO_SEGS) {
         out->ro[out->ro_count].start = s;
@@ -1268,7 +1280,7 @@ static int sh_find_module_ranges(pid_t pid, uintptr_t base,
         out->ro_count++;
       }
     }
-    off += (size_t)v->kve_structsize;
+    off += (size_t)v.kve_structsize;
   }
   free(vbuf);
   return (out->exec_start && out->ro_count > 0) ? 0 : -1;
@@ -1550,6 +1562,10 @@ static uintptr_t sh_detect_existing_mapping(pid_t pid, uintptr_t fn_app) {
   memcpy(&target, cur + 2, sizeof(target));
   uintptr_t mapping =
       (uintptr_t)(target & ~(uint64_t)(WKAL_SH_PS5_PAGE_SIZE - 1u));
+  if (!mapping ||
+      mapping > UINTPTR_MAX - WKAL_SH_SHARED_OFF - sizeof(struct wkal_sh_shared)) {
+    return 0;
+  }
   uint64_t magic = 0;
   uintptr_t magic_addr =
       mapping + WKAL_SH_SHARED_OFF + offsetof(struct wkal_sh_shared, magic);

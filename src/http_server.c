@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,9 +91,9 @@ static int firmware_supported(struct MHD_Connection *conn) {
     const char *raw = ps5 ? (ps5 + 14) : fw_arg;
     if (!raw) return 1; /* desktop preview */
     char *end = NULL;
-    float fw = strtof(raw, &end);
+    double fw = strtod(raw, &end);
     if (end == raw) return 0; /* malformed firmware string */
-    return fw >= 3.00f && fw <= 13.60f;
+    return fw >= 3.00 && fw <= 13.60;
 }
 
 static const char *request_origin(struct MHD_Connection *conn) {
@@ -232,15 +233,17 @@ enum MHD_Result http_on_request(void *cls, struct MHD_Connection *conn,
 
     /* ── Initial call for a new request ────────────────────── */
     if (*con_cls == NULL) {
-        *con_cls = (void *)1;
+        *con_cls = (void *)(uintptr_t)1u;
         return MHD_YES;
     }
 
     /* Action routes never expect a request body; discard small accidental
-     * payloads and drop oversized uploads immediately. */
+     * payloads and drop oversized uploads immediately (cumulative cap). */
     if (upload_data_size != NULL && *upload_data_size != 0) {
-        if (*upload_data_size > 4096u)
+        uintptr_t seen = (uintptr_t)*con_cls - 1u;
+        if (*upload_data_size > 4096u || seen > 4096u - *upload_data_size)
             return MHD_NO;
+        *con_cls = (void *)(uintptr_t)(1u + seen + *upload_data_size);
         *upload_data_size = 0;
         return MHD_YES;
     }

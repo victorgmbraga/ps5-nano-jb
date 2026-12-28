@@ -238,6 +238,7 @@ void wkal_scg_format_site_bytes(uint8_t disp, int patched, uint8_t out[6]) {
 #ifndef WKAL_SHELLCORE_GUARD_HOST_TEST
 
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -331,21 +332,22 @@ static pid_t scg_find_shellcore_pid(void) {
 
   pid_t found = -1;
   for (size_t off = 0; off + sizeof(struct kinfo_proc) <= sz;) {
-    struct kinfo_proc *p = (struct kinfo_proc *)(buf + off);
-    if (p->ki_structsize <= 0 ||
-        (size_t)p->ki_structsize < sizeof(*p) ||
-        off + (size_t)p->ki_structsize > sz) {
+    struct kinfo_proc p;
+    memcpy(&p, buf + off, sizeof(p));
+    if (p.ki_structsize <= 0 ||
+        (size_t)p.ki_structsize < sizeof(p) ||
+        off + (size_t)p.ki_structsize > sz) {
       found = -1;
       break;
     }
-    if (strcmp(p->ki_comm, "SceShellCore") == 0) {
+    if (strcmp(p.ki_comm, "SceShellCore") == 0) {
       if (found != -1) {
         found = -1;
         break;
       }
-      found = p->ki_pid;
+      found = p.ki_pid;
     }
-    off += (size_t)p->ki_structsize;
+    off += (size_t)p.ki_structsize;
   }
   free(buf);
   return found;
@@ -362,12 +364,15 @@ static int scg_find_exec_range(pid_t pid, uintptr_t base,
 
   size_t count = 0;
   for (size_t off = 0; off + sizeof(struct kinfo_vmentry) <= sz;) {
-    struct kinfo_vmentry *v = (struct kinfo_vmentry *)(buf + off);
-    if (v->kve_structsize <= 0 || off + (size_t)v->kve_structsize > sz) {
+    struct kinfo_vmentry v;
+    memcpy(&v, buf + off, sizeof(v));
+    if (v.kve_structsize <= 0 ||
+        (size_t)v.kve_structsize < sizeof(v) ||
+        off + (size_t)v.kve_structsize > sz) {
       break;
     }
     count++;
-    off += (size_t)v->kve_structsize;
+    off += (size_t)v.kve_structsize;
   }
 
   struct wkal_scg_vma *vmas = count ? calloc(count, sizeof(*vmas)) : NULL;
@@ -378,15 +383,18 @@ static int scg_find_exec_range(pid_t pid, uintptr_t base,
 
   size_t idx = 0;
   for (size_t off = 0; off + sizeof(struct kinfo_vmentry) <= sz && idx < count;) {
-    struct kinfo_vmentry *v = (struct kinfo_vmentry *)(buf + off);
-    if (v->kve_structsize <= 0 || off + (size_t)v->kve_structsize > sz) {
+    struct kinfo_vmentry v;
+    memcpy(&v, buf + off, sizeof(v));
+    if (v.kve_structsize <= 0 ||
+        (size_t)v.kve_structsize < sizeof(v) ||
+        off + (size_t)v.kve_structsize > sz) {
       break;
     }
-    vmas[idx].start = (uintptr_t)v->kve_start;
-    vmas[idx].end = (uintptr_t)v->kve_end;
-    vmas[idx].is_exec = (v->kve_protection & KVME_PROT_EXEC) != 0;
+    vmas[idx].start = (uintptr_t)v.kve_start;
+    vmas[idx].end = (uintptr_t)v.kve_end;
+    vmas[idx].is_exec = (v.kve_protection & KVME_PROT_EXEC) != 0;
     idx++;
-    off += (size_t)v->kve_structsize;
+    off += (size_t)v.kve_structsize;
   }
   free(buf);
 
@@ -493,6 +501,7 @@ enum wkal_shellcore_guard_status wkal_shellcore_guard_apply(void) {
 
   enum wkal_shellcore_guard_status result = WKAL_SCG_ERROR;
   int attached = 0;
+  int detach_sig = 0;
 
   if (scg_ptrace(PT_ATTACH, pid, 0, 0) != 0) {
     klog_printf("shellcore-guard: PT_ATTACH failed errno=%d\n", errno);
@@ -506,6 +515,12 @@ enum wkal_shellcore_guard_status wkal_shellcore_guard_apply(void) {
     pid_t got = scg_waitpid(pid, &status, WNOHANG);
     if (got == pid) {
       stopped = WIFSTOPPED(status);
+      if (stopped) {
+        int sig = WSTOPSIG(status);
+        if (sig != SIGSTOP && sig != SIGTRAP) {
+          detach_sig = sig;
+        }
+      }
       break;
     }
     if (got < 0 && errno != EINTR) {
@@ -561,7 +576,7 @@ enum wkal_shellcore_guard_status wkal_shellcore_guard_apply(void) {
 
 done:
   if (attached) {
-    (void)scg_ptrace(PT_DETACH, pid, (caddr_t)1, 0);
+    (void)scg_ptrace(PT_DETACH, pid, (caddr_t)1, detach_sig);
   }
   scg_restore_debug_creds(&creds);
   return result;

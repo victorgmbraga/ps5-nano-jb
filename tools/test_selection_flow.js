@@ -128,7 +128,7 @@ function loadRunner(options = {}) {
     'the server must not keep a remembered choice');
   for (const present of [
     'static int firmware_supported(struct MHD_Connection *conn) {',
-    'return fw >= 3.00f && fw <= 13.60f;',
+    'return fw >= 3.00 && fw <= 13.60;',
     'int cache_allowed = firmware_supported(conn);',
     'if (entry_page && !cache_allowed) {',
   ]) {

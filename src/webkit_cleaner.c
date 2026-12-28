@@ -21,6 +21,7 @@
  */
 
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -286,6 +287,10 @@ static int cleanup_deleted_resources(sqlite3 *db, const char *appcache_dir,
 
         if (safe_to_clear_row) {
             if (done_count == done_cap) {
+                if (done_cap > SIZE_MAX / 2u / sizeof(*done_ids)) {
+                    alloc_err = 1;
+                    break;
+                }
                 size_t ncap = done_cap ? done_cap * 2u : 16u;
                 sqlite3_int64 *nb = (sqlite3_int64 *)realloc(
                     done_ids, ncap * sizeof(*done_ids));

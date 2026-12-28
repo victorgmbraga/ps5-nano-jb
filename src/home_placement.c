@@ -545,6 +545,7 @@ static int hp_check_needs_update(sqlite3 *app_db, sqlite3 *info_db,
                                  const struct hp_user_schema users[WKAL_HP_MAX_USERS],
                                  int n_uids,
                                  const char *title_id, const char *cid,
+                                 const char *hub_uri,
                                  int cur_disp, int cur_sort,
                                  int disp_location, int concept_disp,
                                  int sort_priority) {
@@ -552,6 +553,10 @@ static int hp_check_needs_update(sqlite3 *app_db, sqlite3 *info_db,
         return 1;
     }
     if (sort_priority > 0 && app_sc->has_content_sort && cur_sort != sort_priority) {
+        return 1;
+    }
+    if (disp_location > 0 && (disp_location & 0x002) && !(disp_location & 0x004) &&
+        hub_uri && strncmp(hub_uri, "psmediahub:", 11) == 0) {
         return 1;
     }
 
@@ -583,19 +588,23 @@ static int hp_check_needs_update(sqlite3 *app_db, sqlite3 *info_db,
         }
     }
 
-    /* Check per-user icon & concepticon tables for dispLocation */
+    /* Check per-user icon & concepticon tables for dispLocation & visibility */
     if (disp_location > 0) {
         for (int i = 0; i < n_uids; i++) {
             const struct hp_user_schema *u = &users[i];
             sqlite3_stmt *st = NULL;
             if (u->icon_has_disp) {
                 char *q = sqlite3_mprintf(
-                    "SELECT dispLocation FROM tbl_iconinfo_%s WHERE titleId = ?;",
+                    "SELECT dispLocation, %s, %s FROM tbl_iconinfo_%s WHERE titleId = ?;",
+                    u->icon_has_visible ? "visible" : "1",
+                    u->icon_has_ems_deleted ? "emsDeletedFlag" : "0",
                     u->uid);
                 if (q && sqlite3_prepare_v2(app_db, q, -1, &st, NULL) == SQLITE_OK) {
                     sqlite3_bind_text(st, 1, title_id, -1, SQLITE_STATIC);
                     if (sqlite3_step(st) == SQLITE_ROW &&
-                        sqlite3_column_int(st, 0) != disp_location) {
+                        (sqlite3_column_int(st, 0) != disp_location ||
+                         (u->icon_has_visible && sqlite3_column_int(st, 1) != 1) ||
+                         (u->icon_has_ems_deleted && sqlite3_column_int(st, 2) != 0))) {
                         sqlite3_finalize(st);
                         sqlite3_free(q);
                         return 1;
@@ -607,21 +616,22 @@ static int hp_check_needs_update(sqlite3 *app_db, sqlite3 *info_db,
 
             if (u->has_cicon_tbl && u->cicon_has_disp) {
                 char *q = NULL;
+                const char *vcol = u->cicon_has_valid ? "validFlag" : "1";
                 if (u->cicon_has_primary_tid && u->cicon_has_cid) {
                     q = sqlite3_mprintf(
-                        "SELECT dispLocation FROM tbl_concepticoninfo_%s "
+                        "SELECT dispLocation, %s FROM tbl_concepticoninfo_%s "
                         "WHERE primaryTitleId = ? OR localConceptId = ?;",
-                        u->uid);
+                        vcol, u->uid);
                 } else if (u->cicon_has_primary_tid) {
                     q = sqlite3_mprintf(
-                        "SELECT dispLocation FROM tbl_concepticoninfo_%s "
+                        "SELECT dispLocation, %s FROM tbl_concepticoninfo_%s "
                         "WHERE primaryTitleId = ?;",
-                        u->uid);
+                        vcol, u->uid);
                 } else {
                     q = sqlite3_mprintf(
-                        "SELECT dispLocation FROM tbl_concepticoninfo_%s "
+                        "SELECT dispLocation, %s FROM tbl_concepticoninfo_%s "
                         "WHERE localConceptId = ?;",
-                        u->uid);
+                        vcol, u->uid);
                 }
                 if (q && sqlite3_prepare_v2(app_db, q, -1, &st, NULL) == SQLITE_OK) {
                     if (u->cicon_has_primary_tid && u->cicon_has_cid) {
@@ -633,7 +643,8 @@ static int hp_check_needs_update(sqlite3 *app_db, sqlite3 *info_db,
                         sqlite3_bind_text(st, 1, cid, -1, SQLITE_STATIC);
                     }
                     if (sqlite3_step(st) == SQLITE_ROW &&
-                        sqlite3_column_int(st, 0) != concept_disp) {
+                        (sqlite3_column_int(st, 0) != concept_disp ||
+                         (u->cicon_has_valid && sqlite3_column_int(st, 1) != 1))) {
                         sqlite3_finalize(st);
                         sqlite3_free(q);
                         return 1;
@@ -830,7 +841,7 @@ static int hp_apply_paths_ex(const char *app_db_path,
     int concept_disp = wkal_hp_concept_disp_location(disp_location);
 
     if (!hp_check_needs_update(app_db, info_db, &app_sc, &info_sc,
-                               users, n_uids, title_id, cid,
+                               users, n_uids, title_id, cid, hub_uri,
                                cur_disp, cur_sort, disp_location, concept_disp,
                                sort_priority)) {
         rc = WKAL_HP_UNCHANGED;

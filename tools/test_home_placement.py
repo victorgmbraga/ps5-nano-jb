@@ -536,6 +536,29 @@ def main():
             subprocess.run([db_bin, fw5_app_db, fw5_info_db], check=True)
             verify_fw5_to_10_fixture_dbs(fw5_app_db, fw5_info_db)
 
+            # Partially migrated DB: dispLocation & sortPriority already match (138, 50),
+            # but pprHubAppUri is still psmediahub:, visible=0, emsDeletedFlag=1, validFlag=0.
+            # Must NOT return UNCHANGED; must repair all fields and then become UNCHANGED.
+            partial_app_db = os.path.join(tmp, "partial_app.db")
+            partial_info_db = os.path.join(tmp, "partial_appinfo.db")
+            create_fw5_to_10_fixture_dbs(partial_app_db, partial_info_db)
+            con_p = sqlite3.connect(partial_app_db)
+            con_p.execute("UPDATE tbl_contentinfo SET dispLocation=138, sortPriority=50 WHERE titleId='WKKS00001'")
+            con_p.execute("UPDATE tbl_conceptmetadata SET dispLocation=138, sortPriority=50 WHERE localConceptId='cid:local:WKKS00001'")
+            con_p.execute("UPDATE tbl_iconinfo_0395971800 SET dispLocation=138, visible=0, emsDeletedFlag=1 WHERE titleId='WKKS00001'")
+            con_p.execute("UPDATE tbl_concepticoninfo_0395971800 SET dispLocation=1162, validFlag=0 WHERE primaryTitleId='WKKS00001'")
+            con_p.commit()
+            con_p.close()
+            con_pi = sqlite3.connect(partial_info_db)
+            con_pi.execute("UPDATE tbl_appinfo SET val=138 WHERE titleId='WKKS00001' AND key='DISPLAYLOCATION'")
+            con_pi.execute("UPDATE tbl_appinfo SET val=50 WHERE titleId='WKKS00001' AND key='_sort_priority'")
+            con_pi.execute("UPDATE tbl_conceptinfo SET val=138 WHERE local_concept_id='cid:local:WKKS00001' AND key='display_location'")
+            con_pi.execute("UPDATE tbl_conceptinfo SET val=50 WHERE local_concept_id='cid:local:WKKS00001' AND key='sort_priority'")
+            con_pi.commit()
+            con_pi.close()
+            subprocess.run([db_bin, partial_app_db, partial_info_db], check=True)
+            verify_fw5_to_10_fixture_dbs(partial_app_db, partial_info_db)
+
             # Also verify missing appinfo.db (early FW without split appinfo.db)
             no_info_app_db = os.path.join(tmp, "no_info_app.db")
             create_legacy_fixture_dbs(no_info_app_db, os.path.join(tmp, "unused.db"))

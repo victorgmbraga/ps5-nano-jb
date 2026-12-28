@@ -54,12 +54,14 @@ size_t wkal_sh_find_syscall_insn(const uint8_t code[16]);
 /* Format XOM-safe 12-byte detour jump (movabs rax, target; jmp rax) padded with NOPs. */
 void wkal_sh_build_xom_jump(uint8_t out[32], size_t orig_len, uintptr_t target);
 
-/* Format trampoline: original prologue bytes + XOM-safe jump back to resume_addr. */
+/* Format trampoline: original prologue bytes + RIP-relative indirect jump
+ * (jmp qword ptr [rip + 0]) back to resume_addr without clobbering any GPR. */
 void wkal_sh_build_trampoline(uint8_t out[64], const uint8_t *orig_bytes,
                               size_t orig_len, uintptr_t resume_addr);
 
 /* Format trampoline relocating supported RIP-relative prologue instructions
- * (cmpb $imm8, disp32(%rip) -> movabs r11, abs; cmpb [r11], imm8).
+ * (cmpb $imm8, disp32(%rip) -> movabs r11, abs; cmpb [r11], imm8) and resuming
+ * via a zero-clobber RIP-relative indirect jump (jmp qword ptr [rip + 0]).
  * Returns 0 on success, -1 if relocation overflows the 64-byte slot. */
 int wkal_sh_build_trampoline_reloc(uint8_t out[64], uintptr_t orig_addr,
                                    const uint8_t *orig_bytes, size_t orig_len,

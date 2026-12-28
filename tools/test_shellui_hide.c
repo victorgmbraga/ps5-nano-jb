@@ -156,11 +156,12 @@ static void test_prologues_and_trampolines(void) {
 
   wkal_sh_build_trampoline(tramp, app_pro, 15, (uintptr_t)0x81ee5cd2fULL);
   assert(memcmp(tramp, app_pro, 15) == 0);
-  assert(tramp[15] == 0x48 && tramp[16] == 0xb8);
-  assert(tramp[25] == 0xff && tramp[26] == 0xe0);
-  assert(tramp[27] == 0xcc);
-  memcpy(&decoded, tramp + 17, 8);
+  assert(tramp[15] == 0xff && tramp[16] == 0x25 &&
+         tramp[17] == 0x00 && tramp[18] == 0x00 &&
+         tramp[19] == 0x00 && tramp[20] == 0x00);
+  memcpy(&decoded, tramp + 21, 8);
   assert(decoded == 0x81ee5cd2fULL);
+  assert(tramp[29] == 0xcc);
 
   /* Verified FW 11.60 AsyncStorageNativeImpl::SetKeyValue (13 bytes, RIP cmpb) */
   static const uint8_t asi_set_pro[16] = {
@@ -177,10 +178,12 @@ static void test_prologues_and_trampolines(void) {
   memcpy(&decoded, tramp + 8, 8);
   assert(decoded == 0x827602135ULL);
   assert(tramp[16] == 0x41 && tramp[17] == 0x80 && tramp[18] == 0x3b && tramp[19] == 0x00);
-  assert(tramp[20] == 0x48 && tramp[21] == 0xb8 && tramp[30] == 0xff && tramp[31] == 0xe0);
-  memcpy(&decoded, tramp + 22, 8);
+  assert(tramp[20] == 0xff && tramp[21] == 0x25 &&
+         tramp[22] == 0x00 && tramp[23] == 0x00 &&
+         tramp[24] == 0x00 && tramp[25] == 0x00);
+  memcpy(&decoded, tramp + 26, 8);
   assert(decoded == 0x826ebe9cdULL);
-  assert(tramp[32] == 0xcc);
+  assert(tramp[34] == 0xcc);
 
   /* Verified FW 11.60 AsyncStorageNativeImpl::RemoveKey (13 bytes, non-RIP) */
   static const uint8_t asi_rem_pro[16] = {
@@ -193,7 +196,11 @@ static void test_prologues_and_trampolines(void) {
                                         asi_rem_pro, 13,
                                         (uintptr_t)0x826ebe99dULL) == 0);
   assert(memcmp(tramp, asi_rem_pro, 13) == 0);
-  assert(tramp[13] == 0x48 && tramp[14] == 0xb8 && tramp[23] == 0xff && tramp[24] == 0xe0);
+  assert(tramp[13] == 0xff && tramp[14] == 0x25 &&
+         tramp[15] == 0x00 && tramp[16] == 0x00 &&
+         tramp[17] == 0x00 && tramp[18] == 0x00);
+  memcpy(&decoded, tramp + 19, 8);
+  assert(decoded == 0x826ebe99dULL);
 
   /* Verified FW 11.60 AsyncStorageNativeImpl::GetValue (18 bytes, RIP cmpb) */
   static const uint8_t asi_get_pro[20] = {
@@ -210,13 +217,16 @@ static void test_prologues_and_trampolines(void) {
   memcpy(&decoded, tramp + 13, 8);
   assert(decoded == 0x827602133ULL);
   assert(tramp[21] == 0x41 && tramp[22] == 0x80 && tramp[23] == 0x3b && tramp[24] == 0x00);
-  assert(tramp[25] == 0x48 && tramp[26] == 0xb8 && tramp[35] == 0xff && tramp[36] == 0xe0);
-  memcpy(&decoded, tramp + 27, 8);
+  assert(tramp[25] == 0xff && tramp[26] == 0x25 &&
+         tramp[27] == 0x00 && tramp[28] == 0x00 &&
+         tramp[29] == 0x00 && tramp[30] == 0x00);
+  memcpy(&decoded, tramp + 31, 8);
   assert(decoded == 0x826ebe912ULL);
-  assert(tramp[37] == 0xcc);
+  assert(tramp[39] == 0xcc);
 
   /* Extended safe prologues across different Mono AOT compiler versions:
-   * push rbp (1) + mov rbp,rsp (3) + mov [rbp-0x120],rbx (7) + xor eax,eax (2) = 13 bytes */
+   * push rbp (1) + mov rbp,rsp (3) + mov [rbp-0x120],rbx (7) + xor eax,eax (2) = 13 bytes.
+   * Trampoline tail jump must NOT clobber RAX initialized by xor eax,eax. */
   static const uint8_t ext_pro1[16] = {
       0x55, 0x48, 0x89, 0xe5,
       0x48, 0x89, 0x9d, 0xe0, 0xfe, 0xff, 0xff,
@@ -224,6 +234,16 @@ static void test_prologues_and_trampolines(void) {
       0x48, 0x85, 0xff,
   };
   assert(wkal_sh_measure_safe_prologue(ext_pro1, sizeof(ext_pro1)) == 13);
+  assert(wkal_sh_build_trampoline_reloc(tramp, (uintptr_t)0x81ee5d000ULL,
+                                        ext_pro1, 13,
+                                        (uintptr_t)0x81ee5d00dULL) == 0);
+  assert(memcmp(tramp, ext_pro1, 13) == 0);
+  assert(tramp[13] == 0xff && tramp[14] == 0x25 &&
+         tramp[15] == 0x00 && tramp[16] == 0x00 &&
+         tramp[17] == 0x00 && tramp[18] == 0x00);
+  memcpy(&decoded, tramp + 19, 8);
+  assert(decoded == 0x81ee5d00dULL);
+  assert(tramp[27] == 0xcc);
 
   /* push rbp (1) + mov rbp,rsp (3) + mov [rsp+0x8],rdi (5) + test rdi,rdi (3) = 12 bytes */
   static const uint8_t ext_pro2[16] = {
