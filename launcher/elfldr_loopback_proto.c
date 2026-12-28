@@ -98,6 +98,9 @@ static int wait_fd_readable(int fd, int64_t deadline_ms,
       return -1;
     }
     int timeout_ms = (rem > (int64_t)INT_MAX) ? INT_MAX : (int)rem;
+    if (ops && ops->should_stop && timeout_ms > 500) {
+      timeout_ms = 500;
+    }
     struct pollfd pfd;
     pfd.fd = fd;
     pfd.events = POLLIN;
@@ -110,6 +113,9 @@ static int wait_fd_readable(int fd, int64_t deadline_ms,
       return -1;
     }
     if (r == 0) {
+      if (ops && ops->should_stop) {
+        continue;
+      }
       errno = ETIMEDOUT;
       return -1;
     }
@@ -631,6 +637,10 @@ int wkal_elfldr_validate_elf_buf(const uint8_t *buf, size_t len) {
     return -1;
   }
 
+  if (ehdr.e_shnum == 0 && ehdr.e_shoff > (uint64_t)len) {
+    return -1;
+  }
+
   if (ehdr.e_shnum > 0) {
     size_t sh_end = 0;
     uint64_t sh_bytes = (uint64_t)ehdr.e_shnum * (uint64_t)sizeof(Elf64_Shdr);
@@ -748,6 +758,10 @@ static int read_elf_fd_internal(int fd,
     if (ph_end > initial_size) {
       initial_size = ph_end;
     }
+  }
+  if (ehdr.e_shnum == 0 && ehdr.e_shoff > (uint64_t)max_size) {
+    errno = ENOEXEC;
+    return -1;
   }
   if (ehdr.e_shnum > 0) {
     size_t sh_end = 0;

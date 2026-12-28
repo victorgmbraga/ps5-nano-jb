@@ -35,6 +35,8 @@ unsigned long wkal_companion_parse_version_num(const char *str) {
         val = val * 10ul + d;
         str++;
     }
+    if (*str != '\0' && *str != '-')
+        return 0;
     return val;
 }
 
@@ -344,6 +346,7 @@ int wkal_companion_install_if_needed(void) {
     }
 
     if (!exited) {
+        int reaped = 0;
         if (aborted) {
             installer_log("[WKALI] Companion %s interrupted by shutdown signal; stopping pid %d\n",
                           WKAL_COMPANION_THREAD_NAME, (int)child);
@@ -352,6 +355,7 @@ int wkal_companion_install_if_needed(void) {
                 usleep(200000);
                 if (waitpid(child, NULL, WNOHANG) == child ||
                     (kill(child, 0) != 0 && errno == ESRCH)) {
+                    reaped = 1;
                     break;
                 }
             }
@@ -359,9 +363,16 @@ int wkal_companion_install_if_needed(void) {
             installer_log("[WKALI] Companion %s timed out; killing pid %d\n",
                           WKAL_COMPANION_THREAD_NAME, (int)child);
         }
-        (void)kill(child, SIGKILL);
-        usleep(100000);
-        (void)waitpid(child, NULL, WNOHANG);
+        if (!reaped) {
+            (void)kill(child, SIGKILL);
+            for (int t = 0; t < 10; t++) {
+                usleep(100000);
+                if (waitpid(child, NULL, WNOHANG) == child ||
+                    (kill(child, 0) != 0 && errno == ESRCH)) {
+                    break;
+                }
+            }
+        }
         return WKAL_COMPANION_FAILED;
     }
 

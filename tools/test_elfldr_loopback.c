@@ -29,6 +29,7 @@ typedef struct {
   int fail_sanity;
   int fail_spawn;
   int stop_now;
+  int stop_after_polls;
 } mock_ctx_t;
 
 static mock_ctx_t g_ctx;
@@ -113,6 +114,11 @@ static void mock_log(const char *msg) {
 }
 
 static int mock_should_stop(void) {
+  if (g_ctx.stop_after_polls > 0) {
+    if (--g_ctx.stop_after_polls == 0) {
+      g_ctx.stop_now = 1;
+    }
+  }
   return g_ctx.stop_now;
 }
 
@@ -512,11 +518,33 @@ static void test_socket_elf_and_self(void) {
   memcpy(bad_elf + rsh->sh_offset, &bad_rela, sizeof(bad_rela));
   assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
 
+  /* Stripped ELF (e_shnum == 0) with bogus huge e_shoff must be rejected to
+   * prevent unsigned wrap UB in upstream elfldr_sanity_check(). */
+  bad_len = build_elf_stripped_phdr_only(bad_elf, sizeof(bad_elf), 0x16);
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == 0);
+  ((Elf64_Ehdr *)bad_elf)->e_shoff = UINT64_MAX - 8u;
+  assert(wkal_elfldr_validate_elf_buf(bad_elf, bad_len) == -1);
+
   /* should_stop() aborts stalled connections immediately without blocking. */
   reset_ctx();
   g_ctx.stop_now = 1;
   assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
   wkal_elfldr_handle_connection(sv[0], &mock_ops);
+  close(sv[0]);
+  close(sv[1]);
+  assert(g_ctx.elf_spawns == 0 && g_ctx.self_spawns == 0);
+
+  /* should_stop() triggered while poll() is waiting must wake up within the
+   * 500 ms slice instead of stalling for the full 15 s header timeout. */
+  reset_ctx();
+  g_ctx.stop_after_polls = 2; /* 0 on entry -> 500ms poll slice -> 1 on next check */
+  assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+  struct timeval t0, t1;
+  assert(gettimeofday(&t0, NULL) == 0);
+  wkal_elfldr_handle_connection(sv[0], &mock_ops);
+  assert(gettimeofday(&t1, NULL) == 0);
+  long elapsed_ms = (t1.tv_sec - t0.tv_sec) * 1000L + (t1.tv_usec - t0.tv_usec) / 1000L;
+  assert(elapsed_ms < 3000L);
   close(sv[0]);
   close(sv[1]);
   assert(g_ctx.elf_spawns == 0 && g_ctx.self_spawns == 0);

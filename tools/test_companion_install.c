@@ -36,6 +36,9 @@ static void test_version_parsing(void) {
     assert(wkal_companion_parse_version_num(NULL) == 0);
     assert(wkal_companion_parse_version_num("legacy") == 0);
     assert(wkal_companion_parse_version_num("v") == 0);
+    assert(wkal_companion_parse_version_num("13abc") == 0);
+    assert(wkal_companion_parse_version_num("v1.2") == 0);
+    assert(wkal_companion_parse_version_num("999999999999") == 0);
 }
 
 static void test_should_install_policy(const char *tmpdir) {

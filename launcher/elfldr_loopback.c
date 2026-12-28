@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -253,6 +254,22 @@ static int serve_loopback(uint16_t port) {
   LOG_PUTS("elfldr-loopback: listening on 127.0.0.1:9021 (HTTP disabled)");
 
   while (!g_stop) {
+    struct pollfd pfd;
+    pfd.fd = srvfd;
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    int pr = poll(&pfd, 1, 500);
+    if (pr < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      LOG_PERROR("poll");
+      break;
+    }
+    if (pr == 0) {
+      continue;
+    }
+
     socklen = sizeof(cliaddr);
     int connfd = accept(srvfd, (struct sockaddr *)&cliaddr, &socklen);
     if (connfd < 0) {

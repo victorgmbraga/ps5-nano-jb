@@ -112,8 +112,10 @@ static int write_bytes(const char *path, const uint8_t *data, size_t size) {
     int io_err = ferror(f);
     if (!io_err && written == size && fflush(f) != 0)
         io_err = 1;
-    if (!io_err && written == size)
-        (void)fsync(fileno(f));
+    if (!io_err && written == size &&
+        fsync(fileno(f)) != 0 &&
+        errno != EINVAL && errno != ENOTSUP && errno != EROFS)
+        io_err = 1;
     if (fclose(f) != 0 || io_err || written != size) {
         (void)unlink(tmp_path);
         return -1;
