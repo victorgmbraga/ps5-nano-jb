@@ -1250,7 +1250,9 @@ void wkal_home_clear_query_cache_dir(const char *home_priv_dir) {
             sqlite3_close(asi);
         }
         if (switched_euid) {
-            (void)seteuid(saved_euid);
+            if (seteuid(saved_euid) != 0) {
+                /* Best-effort EUID restore */
+            }
         }
     }
     closedir(d);

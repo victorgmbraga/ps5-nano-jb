@@ -620,8 +620,9 @@ fail_db:
     final_ret = -1;
 
 out_euid:
-    if (switched_euid)
-        (void)seteuid(saved_euid);
+    if (switched_euid && seteuid(saved_euid) != 0) {
+        installer_log(INSTALLER_LOG_PREFIX " Failed to restore EUID (errno=%d)\n", errno);
+    }
     return final_ret;
 }
 
